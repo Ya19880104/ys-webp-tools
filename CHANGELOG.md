@@ -4,6 +4,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.0.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.2.1] - 2026-07-25
+
+### 修正
+
+- **修正：父選單正名「電商工具箱」** — Hub Client 升級 2.0.3，`ys-toolbox` 頂層選單中央統一註冊為「電商工具箱」（`dashicons-store`、位置 56，與開發準則 §4 一致）；外掛端補 label 校正，同站若有尚未更新的舊版 Hub Client（≤2.0.2 先以「YS Plugin」註冊同一 slug）也會統一改回「電商工具箱」。與其他工具箱成員外掛（結帳強化 v1.7.7+ 等）共存時無論載入順序，選單名稱、圖示與位置一致。
+
 ## [1.2.0] - 2026-06-17
 
 ### 新增
