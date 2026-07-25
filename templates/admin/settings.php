@@ -53,6 +53,7 @@ $max_height   = (int) ( $s[ YSSettingKeys::RESIZE_MAX_HEIGHT ] ?? 0 );
         <a href="#" class="ys-webp-tab" data-tab="help"><span class="dashicons dashicons-book"></span> <?php echo esc_html__( '說明文件', 'ys-webp-tools' ); ?></a>
     </nav>
 
+    <div class="ys-webp-settings-form">
     <!-- 一般設定 -->
     <div class="ys-webp-panel is-active" data-panel="general">
         <div class="ys-webp-card">
@@ -189,6 +190,7 @@ $max_height   = (int) ( $s[ YSSettingKeys::RESIZE_MAX_HEIGHT ] ?? 0 );
                 <span class="ys-webp-toolbar-hint"><?php echo esc_html__( '開＝全部停用、關＝全部啟用', 'ys-webp-tools' ); ?></span>
             </div>
 
+            <div class="ys-webp-size-scroll" role="region" aria-label="<?php echo esc_attr__( '縮圖尺寸清單（可水平捲動）', 'ys-webp-tools' ); ?>" tabindex="0">
             <table class="ys-webp-size-table">
                 <thead>
                     <tr>
@@ -216,6 +218,7 @@ $max_height   = (int) ( $s[ YSSettingKeys::RESIZE_MAX_HEIGHT ] ?? 0 );
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     </div>
 
@@ -314,6 +317,7 @@ $max_height   = (int) ( $s[ YSSettingKeys::RESIZE_MAX_HEIGHT ] ?? 0 );
             <span class="dashicons dashicons-saved"></span>
             <span class="ys-webp-btn-label"><?php echo esc_html__( '儲存設定', 'ys-webp-tools' ); ?></span>
         </button>
+    </div>
     </div>
 
 </div>

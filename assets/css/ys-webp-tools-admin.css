@@ -32,20 +32,22 @@
 
 /* ── Hero Header ──────────────────────────── */
 .ys-webp-hero {
-    background: linear-gradient(135deg, #8fa8b8 0%, #a8bcc8 50%, #b3c7d3 100%);
+    max-width: 1200px;
+    box-sizing: border-box;
+    background: linear-gradient(135deg, #8fa8b8 0%, #7a95a6 100%);
     border-radius: 12px;
-    padding: 28px 32px;
-    margin: 12px 20px 0 0;
+    padding: 30px;
+    margin: 20px 20px 0 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     color: #fff;
-    box-shadow: 0 4px 20px rgba(107, 138, 154, 0.25);
+    box-shadow: 0 4px 15px rgba(143, 168, 184, 0.3);
 }
 
 .ys-webp-hero-title {
     margin: 0 0 4px;
-    font-size: 22px;
+    font-size: 28px;
     font-weight: 700;
     color: #fff;
     display: flex;
@@ -54,14 +56,14 @@
 }
 
 .ys-webp-hero-title .dashicons {
-    font-size: 24px;
-    width: 24px;
-    height: 24px;
+    font-size: 32px;
+    width: 32px;
+    height: 32px;
 }
 
 .ys-webp-hero-subtitle {
     margin: 0;
-    font-size: 13px;
+    font-size: 15px;
     color: rgba(255, 255, 255, 0.85);
 }
 
@@ -76,8 +78,8 @@
 
 /* ── 頁面容器 ─────────────────────────────── */
 .ys-webp-wrap {
-    max-width: 880px;
-    margin: 20px 0;
+    max-width: 1200px;
+    margin: 20px 20px 20px 0;
     color: var(--ys-adm-text);
     padding-bottom: 40px;
 }
@@ -86,23 +88,24 @@
 .ys-webp-tabs {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
-    border-bottom: 2px solid var(--ys-adm-border);
-    margin-bottom: 20px;
+    gap: 0;
+    border-bottom: 2px solid #c5d1d8;
+    margin-bottom: 0;
 }
 
 .ys-webp-tab {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 10px 16px;
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ys-adm-text-muted);
+    padding: 12px 20px;
+    font-size: 14px;
+    font-weight: 500;
+    color: #6b8a9a;
     text-decoration: none;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -2px;
-    transition: color 0.2s, border-color 0.2s;
+    background: #f0f5f8;
+    border-radius: 8px 8px 0 0;
+    margin: 0 4px 0 0;
+    transition: all 0.2s;
 }
 
 .ys-webp-tab .dashicons {
@@ -112,12 +115,21 @@
 }
 
 .ys-webp-tab:hover {
-    color: var(--ys-adm-primary-dark);
+    color: #4a6a7a;
+    background: #e5eef3;
 }
 
 .ys-webp-tab.is-active {
-    color: var(--ys-adm-primary-dark);
-    border-bottom-color: var(--ys-adm-primary);
+    color: #8fa8b8;
+    background: #fff;
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.ys-webp-settings-form {
+    background: #fff;
+    padding: 25px;
+    border-radius: 0 0 12px 12px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
 }
 
 /* ── 頁籤內容 ─────────────────────────────── */
@@ -131,11 +143,11 @@
 
 /* ── 卡片 ─────────────────────────────────── */
 .ys-webp-card {
-    background: var(--ys-adm-card-bg);
-    border: 1px solid var(--ys-adm-border);
-    border-radius: var(--ys-adm-radius);
-    box-shadow: var(--ys-adm-shadow);
-    padding: 24px;
+    background: #f8fafb;
+    border: 1px solid #c5d1d8;
+    border-radius: 10px;
+    box-shadow: none;
+    padding: 20px;
     margin-bottom: 20px;
 }
 
@@ -144,8 +156,8 @@
     font-weight: 600;
     margin: 0 0 16px;
     padding-bottom: 12px;
-    border-bottom: 1px solid var(--ys-adm-border-light);
-    color: var(--ys-adm-text);
+    border-bottom: 1px solid #c5d1d8;
+    color: #5a7080;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -155,7 +167,7 @@
     font-size: 18px;
     width: 18px;
     height: 18px;
-    color: var(--ys-adm-primary-dark);
+    color: #8fa8b8;
 }
 
 .ys-webp-card-desc {
@@ -315,6 +327,21 @@
 }
 
 /* ── 尺寸表格 ─────────────────────────────── */
+/* 尺寸表捲動容器：窄幅只在容器內水平捲動，不讓整個 admin body 溢出；
+   可聚焦（tabindex=0 + role=region）供鍵盤使用者捲動。桌面五欄不變。 */
+.ys-webp-size-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+}
+.ys-webp-size-scroll:focus {
+    outline: 2px solid var(--ys-adm-accent, #8fa8b8);
+    outline-offset: 2px;
+}
+.ys-webp-size-scroll .ys-webp-size-table {
+    min-width: 560px; /* 五欄最低可讀寬度；容器窄於此即出現水平捲軸 */
+}
+
 .ys-webp-size-table {
     width: 100%;
     border-collapse: collapse;
@@ -394,7 +421,11 @@
 
 /* ── 儲存列 ───────────────────────────────── */
 .ys-webp-savebar {
-    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid #c5d1d8;
 }
 
 .ys-webp-btn {
@@ -417,12 +448,12 @@
 }
 
 .ys-webp-btn-primary {
-    background: var(--ys-adm-primary);
+    background: #8fa8b8;
     color: #fff;
 }
 
 .ys-webp-btn-primary:hover {
-    background: var(--ys-adm-primary-dark);
+    background: #7a95a6;
 }
 
 .ys-webp-btn-primary:disabled {
@@ -501,6 +532,51 @@
 
 .ys-webp-btn-secondary:hover {
     background: var(--ys-adm-primary-bg);
+}
+
+@media screen and (max-width: 782px) {
+    .ys-webp-hero,
+    .ys-webp-wrap {
+        margin-right: 10px;
+    }
+
+    .ys-webp-hero {
+        padding: 20px;
+    }
+
+    .ys-webp-hero-title {
+        font-size: 22px;
+    }
+
+    .ys-webp-tabs {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ys-webp-tab {
+        justify-content: center;
+        margin: 0;
+        padding: 10px 12px;
+        text-align: center;
+    }
+
+    .ys-webp-settings-form {
+        padding: 20px;
+    }
+
+    .ys-webp-row {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .ys-webp-row-control,
+    .ys-webp-input,
+    .ys-webp-range-wrap,
+    .ys-webp-range {
+        width: 100%;
+        max-width: 100%;
+    }
 }
 
 /* ── 進度條 ───────────────────────────────── */
