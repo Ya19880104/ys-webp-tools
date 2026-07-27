@@ -35,9 +35,10 @@ ys_webp_ui_assert(
 );
 
 ys_webp_ui_assert(
-	str_contains($loader, 'Version:     2.0.4')
-		&& str_contains($loader, 'YSToolboxMenuNormalizer'),
-	'WebP vendors the menu-normalizing Hub Client 2.0.4',
+	str_contains($loader, 'Version:     2.0.5')
+		&& str_contains($loader, 'YSToolboxMenuNormalizer')
+		&& !str_contains($loader, 'FeaturesUtil::declare_compatibility'),
+	'WebP vendors Hub Client 2.0.5 without a library-owned HPOS declaration',
 	$failures
 );
 

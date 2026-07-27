@@ -4,6 +4,12 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.0.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.2.3] - 2026-07-28
+
+### 修正
+
+- **Hub Client 2.0.5**：移除 vendor library 無效的 HPOS 宣告；WebP Tools 主外掛原有的 HPOS 相容宣告保持不變。
+
 ## [1.2.2] - 2026-07-25
 
 ### 變更
