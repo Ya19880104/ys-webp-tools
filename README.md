@@ -21,7 +21,7 @@ YANGSHEEP DESIGN 圖片優化外掛 — 上傳自動轉 WebP、自動縮圖、�
 2. 於「外掛」頁面啟用「YS WebP Tools」
 3. 進入後台「電商工具箱 → WebP 工具」進行設定
 
-需求：WordPress 6.0+、PHP 8.0+，伺服器需支援 GD 或 Imagick 的 WebP 功能。
+需求：WordPress 6.0+、PHP 8.0+。轉 WebP 要靠主機的 GD 或 Imagick 能輸出 WebP，有一個能就會用它轉；都不能時不會轉檔、上傳的原圖原樣保留，設定頁「目前狀態」會顯示「未生效」。
 
 ## 設定
 
