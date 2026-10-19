@@ -92,6 +92,10 @@ namespace {
 		$GLOBALS['ys_test_editor_args'][]  = $args;
 		return new YS_Test_Editor( (string) $path );
 	}
+	/** 照核心：預設只對應 HEIC／HEIF，其餘交給 image_editor_output_format */
+	function wp_get_image_editor_output_format( $filename, $mime_type ) {
+		return apply_filters( 'image_editor_output_format', [ 'image/heic' => 'image/jpeg', 'image/heif' => 'image/jpeg' ], $filename, $mime_type );
+	}
 	function wp_normalize_path( $path ) {
 		$path = str_replace( '\\', '/', (string) $path );
 		$path = preg_replace( '|(?<=.)/+|', '/', $path );
@@ -165,6 +169,9 @@ namespace {
 
 	if ( is_file( YS_WEBP_TEST_ROOT . '/src/Support/YSUploadsFile.php' ) ) {
 		require_once YS_WEBP_TEST_ROOT . '/src/Support/YSUploadsFile.php';
+	}
+	if ( is_file( YS_WEBP_TEST_ROOT . '/src/Support/YSWebpOutput.php' ) ) {
+		require_once YS_WEBP_TEST_ROOT . '/src/Support/YSWebpOutput.php';
 	}
 	require_once YS_WEBP_TEST_ROOT . '/src/Modules/YSWebpConverter.php';
 }
@@ -435,7 +442,8 @@ namespace YangSheep\WebpTools\Tests {
 	ys_t_ok( $in === $out && is_file( $in['file'] ), '自己的 .webp 路徑存成 jpeg：來源還在' );
 	ys_t_ok( ! file_exists( YS_TEST_UPLOADS . '/own-path.webp' ), '自己的 .webp 路徑存成 jpeg：剛建的檔清掉' );
 
-	// 別的外掛把 image/webp 對應成別的格式：存檔時不受影響，不會寫到別人的同名檔
+	// 別的外掛把 image/webp 對應成別的格式（審查第 2 輪 R1）：不轉、原檔照留。
+	// 轉了的話，核心產生縮圖時會把 WebP 主檔再轉一次、存成同名檔，覆寫原圖或別的附件的檔。
 	reset_calls();
 	file_put_contents( YS_TEST_UPLOADS . '/remap.jpg', 'other-attachment-main' );
 	add_filter( 'image_editor_output_format', static function ( $formats ) {
@@ -444,10 +452,20 @@ namespace YangSheep\WebpTools\Tests {
 	} );
 	$in  = upload( 'remap.png', 'image/png' );
 	$out = $c->convert_on_upload( $in );
-	ys_t_eq( 'image/webp', $out['type'], '別的外掛改輸出格式：照樣存成 WebP' );
-	ys_t_eq( YS_TEST_UPLOADS . '/remap.webp', $out['file'], '別的外掛改輸出格式：存在自己指定的 .webp' );
-	ys_t_ok( is_file( YS_TEST_UPLOADS . '/remap.jpg' ) && 'other-attachment-main' === file_get_contents( YS_TEST_UPLOADS . '/remap.jpg' ), '別的外掛改輸出格式：別的附件的同名 .jpg 沒被動到' );
-	ys_t_eq( 1, array_sum( array_map( 'count', $GLOBALS['ys_test_hooks']['image_editor_output_format'] ?? [] ) ), '轉完之後，image_editor_output_format 上沒有殘留外掛自己的 callback' );
+	ys_t_eq( $in, $out, '別的外掛把 WebP 對應成 JPEG：不轉，原樣回傳' );
+	ys_t_ok( is_file( $in['file'] ) && ! file_exists( YS_TEST_UPLOADS . '/remap.webp' ), '別的外掛把 WebP 對應成 JPEG：原檔照留、沒有 .webp' );
+	ys_t_eq( [], $GLOBALS['ys_test_editor_saves'], '別的外掛把 WebP 對應成 JPEG：沒有存檔' );
+	ys_t_ok( is_file( YS_TEST_UPLOADS . '/remap.jpg' ) && 'other-attachment-main' === file_get_contents( YS_TEST_UPLOADS . '/remap.jpg' ), '別的外掛把 WebP 對應成 JPEG：別的附件的同名 .jpg 沒被動到' );
+	ys_t_eq( 1, array_sum( array_map( 'count', $GLOBALS['ys_test_hooks']['image_editor_output_format'] ?? [] ) ), '之後 image_editor_output_format 上沒有殘留外掛自己的 callback' );
+
+	reset_calls();
+	add_filter( 'image_editor_output_format', static function ( $formats ) {
+		$formats['image/webp'] = 'image/webp';
+		$formats['image/jpeg'] = 'image/avif';
+		return $formats;
+	} );
+	$out = $c->convert_on_upload( upload( 'identity.jpg', 'image/jpeg' ) );
+	ys_t_eq( 'image/webp', $out['type'], 'WebP 對應到 WebP 自己、或只對應別的格式：照轉' );
 
 	// 核心在 WP 7.1 補傳（convert_format=false）時掛 __return_empty_array：外掛只能移除自己的 closure
 	reset_calls();

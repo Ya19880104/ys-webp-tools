@@ -24,6 +24,7 @@ namespace YangSheep\WebpTools\Modules;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
 use YangSheep\WebpTools\Support\YSUploadsFile;
+use YangSheep\WebpTools\Support\YSWebpOutput;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -236,6 +237,13 @@ class YSWebpConverter {
         if ( file_exists( $webp_path ) ) {
             $unique    = wp_unique_filename( $dir, $name . '.webp' );
             $webp_path = $dir . '/' . $unique;
+        }
+
+        // 別的外掛把 image/webp 對應成別的格式：不轉，原檔照留（1.2.4，審查第 2 輪 R1）。
+        // 轉了的話核心產生縮圖時會把 WebP 主檔再轉一次、存成同名檔（不檢查同名），覆寫原圖或別的附件的檔。
+        // 設定頁「目前狀態」用同一個判斷。
+        if ( YSWebpOutput::is_remapped( $webp_path ) ) {
+            return false;
         }
 
         wp_raise_memory_limit( 'image' );

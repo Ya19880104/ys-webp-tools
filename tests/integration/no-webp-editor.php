@@ -12,8 +12,11 @@
  *   2. 保留原始檔開著：同上。
  *   3. 別的附件的同名主檔：上傳同名 PNG 不會覆寫、刪掉別人的 .jpg。
  *   4. 「Imagick」不支援 WebP、GD 支援：照樣轉成 WebP（核心改挑 GD）。
- *   5. 別的外掛把 image/webp 對應成別的格式：外掛這次存檔照樣存成 WebP，不會寫到別人的同名檔。
+ *   5. 別的外掛把 image/webp 對應成別的格式（審查第 2 輪 R1，完整附件流程 CE8a／CE8b）：不轉，
+ *      使用者上傳的原圖、別的附件的同名主檔與縮圖都不會被覆寫。
  *   6. WP 7.1 補傳（convert_format=false）時，核心掛的 __return_empty_array 不會被外掛拿掉。
+ *   7. 設定頁「目前狀態」照主機能不能輸出 WebP、WebP 有沒有被對應成別的格式顯示，跟轉檔一致。
+ *   8. 沒有對應時（CE8n），伺服器上傳與 WP 7.1 補傳的檔名跟原本完全相同。
  *
  * @package YangSheep\WebpTools\Tests
  */
@@ -218,30 +221,46 @@ ys_nw_eq( 'image/webp', get_post_mime_type( $c_id ), '4 第一個編輯器不支
 ys_nw_ok( str_ends_with( $c_file, 'ys-nw-4-fallback.webp' ) && is_file( $c_file ), '4 主檔是 .webp 而且在硬碟上' );
 ys_nw_eq( [], ys_nw_missing( $c_id ), '4 附件引用的檔都在' );
 
-/* ── 5. 別的外掛把 image/webp 對應成別的格式：外掛自己這次存檔不受影響 ──
- * 只看 wp_handle_upload 這一步（外掛轉檔）。之後核心產生縮圖時，若 image/webp 被對應成 JPEG，
- * 核心會自己再把主檔轉一次、存成同名 .jpg（不檢查同名），那是核心行為，不在這裡測。 */
-ys_nw_settings( [ K::WEBP_ENABLED => false ] );
-$d_id   = ys_nw_sideload( $jpg, 'ys-nw-5-remap.jpg' );
-$d_file = (string) get_attached_file( $d_id, true );
-$d_hash = is_file( $d_file ) ? md5_file( $d_file ) : '';
-ys_nw_settings();
+/* ── 5. 別的外掛把 image/webp 對應成別的格式：完整附件流程（審查第 2 輪 R1，CE8a／CE8b） ──
+ * 外掛轉成 WebP 的話，核心產生縮圖時會照對應把 WebP 主檔再轉一次，用 generate_filename('') 存成同名檔、
+ * 不檢查同名，覆寫使用者的原圖或別的附件的檔。所以有這種對應時外掛就不轉。 */
 $remap = static function ( $formats ) {
 	$formats['image/webp'] = 'image/jpeg';
 	return $formats;
 };
+
+// 5a（CE8a）保留原始檔開著：使用者上傳的原圖原封不動
+ys_nw_settings( [ K::WEBP_KEEP_ORIGINAL => true ] );
+$src_md5 = md5_file( $jpg );
 add_filter( 'image_editor_output_format', $remap );
-$e_upload = ys_nw_tmp_upload( $png, 'ys-nw-5-remap.png' );
-$e_result = wp_handle_upload( $e_upload, [ 'test_form' => false, 'action' => 'ys_nw_upload' ] );
+$h_id = ys_nw_sideload( $jpg, 'ys-nw-5a.jpg' );
 remove_filter( 'image_editor_output_format', $remap );
-$e_file = (string) ( $e_result['file'] ?? '' );
-if ( '' !== $e_file ) {
-	$GLOBALS['ys_nw']['files'][] = $e_file;
-	$GLOBALS['ys_nw']['dirs'][ trailingslashit( dirname( $e_file ) ) ] = true;
-}
-ys_nw_eq( 'image/webp', $e_result['type'] ?? null, '5 別的外掛改輸出格式：外掛照樣存成 WebP' );
-ys_nw_ok( str_ends_with( $e_file, 'ys-nw-5-remap.webp' ) && is_file( $e_file ), '5 存在自己指定的 .webp' );
-ys_nw_ok( '' !== $d_hash && is_file( $d_file ) && md5_file( $d_file ) === $d_hash, '5 別的附件的同名 .jpg 沒被動到' );
+$h_dir  = dirname( (string) get_attached_file( $h_id, true ) );
+$h_orig = $h_dir . '/ys-nw-5a.jpg';
+ys_nw_ok( is_file( $h_orig ) && md5_file( $h_orig ) === $src_md5, '5a 保留原始檔開：使用者上傳的原圖原封不動' );
+ys_nw_eq( 'image/jpeg', get_post_mime_type( $h_id ), '5a 不轉：附件維持 JPEG' );
+ys_nw_ok( ! file_exists( $h_dir . '/ys-nw-5a.webp' ), '5a 沒有產生 .webp' );
+ys_nw_eq( [], ys_nw_missing( $h_id ), '5a 附件引用的檔都在' );
+
+// 5b（CE8b）附件 A 有同名 .jpg，再上傳同名 PNG（附件 B）
+ys_nw_settings( [ K::WEBP_ENABLED => false ] );
+$d_id    = ys_nw_sideload( $jpg, 'ys-nw-5b.jpg' );
+$d_file  = (string) get_attached_file( $d_id, true );
+$d_hash  = is_file( $d_file ) ? md5_file( $d_file ) : '';
+$d_meta  = wp_get_attachment_metadata( $d_id );
+$d_thumb = trailingslashit( dirname( $d_file ) ) . (string) ( $d_meta['sizes']['thumbnail']['file'] ?? '' );
+$d_thash = is_file( $d_thumb ) ? md5_file( $d_thumb ) : '';
+ys_nw_settings();
+add_filter( 'image_editor_output_format', $remap );
+$e_id = ys_nw_sideload( $png, 'ys-nw-5b.png' );
+remove_filter( 'image_editor_output_format', $remap );
+$e_file = (string) get_attached_file( $e_id, true );
+ys_nw_ok( '' !== $d_hash && is_file( $d_file ) && md5_file( $d_file ) === $d_hash, '5b 附件 A 的主檔（同名 .jpg）內容沒變' );
+ys_nw_ok( '' !== $d_thash && is_file( $d_thumb ) && md5_file( $d_thumb ) === $d_thash, '5b 附件 A 的縮圖內容沒變' );
+ys_nw_ok( wp_normalize_path( $e_file ) !== wp_normalize_path( $d_file ), '5b 附件 B 的主檔不是 A 的主檔' );
+ys_nw_eq( 'image/png', get_post_mime_type( $e_id ), '5b 不轉：附件 B 維持 PNG' );
+ys_nw_eq( [], ys_nw_missing( $d_id ), '5b 附件 A 引用的檔都在' );
+ys_nw_eq( [], ys_nw_missing( $e_id ), '5b 附件 B 引用的檔都在' );
 
 /* ── 6. WP 7.1 補傳時，核心掛的 __return_empty_array 不能被外掛拿掉 ── */
 if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
@@ -310,5 +329,57 @@ ys_nw_eq( '未生效（主機的圖片處理元件不支援 WebP）', $text_off,
 ys_nw_eq( true, $probe_mixed, '7 第一個不支援、第二個支援：偵測為支援（和轉檔挑編輯器一致）' );
 ys_nw_eq( true, $probe_on, '7 一般主機（GD 支援 WebP）：偵測為支援' );
 ys_nw_eq( '已開啟（品質 82）', $text_on, '7 一般主機：狀態照常已開啟' );
+
+// 7b WebP 被對應成別的格式：狀態寫未生效，而且跟轉檔結果一致（不轉）
+add_filter( 'image_editor_output_format', $remap );
+$text_mapped = $webp_text();
+$m_upload    = ys_nw_tmp_upload( $jpg, 'ys-nw-7-mapped.jpg' );
+$m_result    = wp_handle_upload( $m_upload, [ 'test_form' => false, 'action' => 'ys_nw_upload' ] );
+remove_filter( 'image_editor_output_format', $remap );
+if ( ! empty( $m_result['file'] ) ) {
+	$GLOBALS['ys_nw']['files'][] = $m_result['file'];
+	$GLOBALS['ys_nw']['dirs'][ trailingslashit( dirname( $m_result['file'] ) ) ] = true;
+}
+ys_nw_eq( '未生效（其他外掛會把 WebP 轉成別的格式）', $text_mapped, '7 WebP 被對應成別的格式：狀態寫未生效與原因' );
+ys_nw_eq( 'image/jpeg', $m_result['type'] ?? null, '7 WebP 被對應成別的格式：轉檔也不轉（跟狀態一致）' );
+ys_nw_eq( '已開啟（品質 82）', $webp_text(), '7 拿掉對應之後狀態恢復已開啟' );
+
+/* ── 8. 沒有對應時（CE8n）：伺服器上傳與 WP 7.1 補傳的檔名跟原本完全相同 ── */
+ys_nw_settings( [ K::WEBP_KEEP_ORIGINAL => true ] );
+$n_id    = ys_nw_sideload( $jpg, 'ys-nw-8n.jpg' );
+$n_file  = (string) get_attached_file( $n_id, true );
+$n_files = ys_nw_files( dirname( $n_file ), 'ys-nw-8n' );
+ys_nw_eq( 'ys-nw-8n.webp', wp_basename( $n_file ), '8 伺服器上傳：主檔 ys-nw-8n.webp' );
+ys_nw_eq( [ 'ys-nw-8n-150x150.webp', 'ys-nw-8n-300x200.webp', 'ys-nw-8n-768x512.webp', 'ys-nw-8n.jpg', 'ys-nw-8n.webp' ], $n_files, '8 伺服器上傳：檔名與檔數跟原本相同（保留的原圖＋WebP 主檔與縮圖）' );
+if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
+	$c_req = new WP_REST_Request( 'POST', '/wp/v2/media' );
+	$c_req->set_header( 'content-type', 'image/jpeg' );
+	$c_req->set_header( 'content-disposition', 'attachment; filename=ys-nw-8c.jpg' );
+	$c_req->set_body( file_get_contents( $jpg ) );
+	$c_req->set_param( 'generate_sub_sizes', false );
+	$c_res = rest_do_request( $c_req );
+	$c8_id = (int) ( $c_res->get_data()['id'] ?? 0 );
+	if ( $c8_id > 0 ) {
+		$GLOBALS['ys_nw']['attachments'][] = $c8_id;
+	}
+	$c8_thumb = $GLOBALS['ys_nw']['tmp'] . '/thumb8.jpg';
+	$editor   = wp_get_image_editor( $jpg );
+	$editor->resize( 150, 150, true );
+	$editor->save( $c8_thumb, 'image/jpeg' );
+	$c8_names = [];
+	foreach ( [ 1, 2 ] as $round ) {
+		$side8 = new WP_REST_Request( 'POST', '/wp/v2/media/' . $c8_id . '/sideload' );
+		$side8->set_header( 'content-type', 'image/jpeg' );
+		$side8->set_header( 'content-disposition', 'attachment; filename=ys-nw-8c-150x150.jpg' );
+		$side8->set_body( file_get_contents( $c8_thumb ) );
+		$side8->set_param( 'image_size', 'thumbnail' );
+		$side8->set_param( 'convert_format', false );
+		$c8_names[] = (string) ( rest_do_request( $side8 )->get_data()['file'] ?? '' );
+	}
+	ys_nw_eq( 'ys-nw-8c.webp', wp_basename( (string) get_attached_file( $c8_id, true ) ), '8 WP 7.1 補傳：主檔 ys-nw-8c.webp' );
+	ys_nw_eq( [ 'ys-nw-8c-150x150.webp', 'ys-nw-8c-150x150-1.webp' ], $c8_names, '8 WP 7.1 補傳兩次：檔名跟原本相同' );
+} else {
+	echo "SKIP: 8 的補傳需要 WordPress 7.1 以上\n";
+}
 
 exit( $GLOBALS['ys_nw']['fail'] > 0 ? 1 : 0 );

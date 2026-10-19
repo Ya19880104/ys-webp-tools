@@ -11,6 +11,9 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap-unit.php';
 require_once YS_WEBP_TEST_ROOT . '/src/Admin/YSWebpToolsStatus.php';
+if ( is_file( YS_WEBP_TEST_ROOT . '/src/Support/YSWebpOutput.php' ) ) {
+	require_once YS_WEBP_TEST_ROOT . '/src/Support/YSWebpOutput.php';
+}
 
 use YangSheep\WebpTools\Admin\YSWebpToolsStatus as Status;
 use YangSheep\WebpTools\Settings\YSSettingKeys as K;
@@ -133,7 +136,48 @@ $s = ys_status_by_key( $on_set );
 ys_t_eq( '已開啟（品質 82）', $s['webp']['text'], '自動偵測：主機支援時照常' );
 ys_t_eq( true, method_exists( Status::class, 'host_supports_webp' ) ? Status::host_supports_webp() : null, 'host_supports_webp() 回傳偵測結果' );
 
+// 11) 別的外掛把 image/webp 對應成別的格式（審查第 2 輪 R1）：轉檔會跳過，狀態同步寫未生效
+$remapped = '未生效（其他外掛會把 WebP 轉成別的格式）';
+$by_key3  = static function ( array $settings, ?bool $supported, ?bool $mapped ): array {
+	$out = [];
+	foreach ( Status::items( $settings, $supported, $mapped ) as $item ) {
+		$out[ $item['key'] ] = $item;
+	}
+	return $out;
+};
+$s = $by_key3( $on_set, true, true );
+ys_t_eq( $remapped, $s['webp']['text'], 'WebP 被對應成別的格式：標未生效並寫出原因' );
+ys_t_eq( Status::STATE_IDLE, $s['webp']['state'], 'WebP 被對應成別的格式：狀態 idle' );
+$s = $by_key3( $on_set, false, true );
+ys_t_eq( $no_webp, $s['webp']['text'], '主機不支援 WebP 優先於被對應' );
+$s = $by_key3( K::defaults(), true, true );
+ys_t_eq( '未開啟', $s['webp']['text'], '被對應、功能也沒開：仍是未開啟' );
+$s = $by_key3( $on_set, true, false );
+ys_t_eq( '已開啟（品質 82）', $s['webp']['text'], '沒有被對應：照常已開啟' );
+ys_t_ok( str_contains( Status::render( $on_set, true, true ), '上傳時轉 WebP：</span>' . $remapped ), '輸出的 HTML 帶被對應的原因' );
+
+// 沒有指定時自動偵測：跟轉檔用同一個判斷（wp_get_image_editor_output_format 的 image/webp）
+$GLOBALS['ys_test_output_map'] = [ 'image/webp' => 'image/jpeg' ];
+$s = ys_status_by_key( $on_set );
+ys_t_eq( $remapped, $s['webp']['text'], '自動偵測：image/webp 被對應成 JPEG 時標未生效' );
+ys_t_eq( 'image/webp', $GLOBALS['ys_test_output_map_mime'] ?? null, '自動偵測查的是 image/webp 的對應' );
+$GLOBALS['ys_test_output_map'] = [ 'image/webp' => 'image/webp', 'image/jpeg' => 'image/avif' ];
+$s = ys_status_by_key( $on_set );
+ys_t_eq( '已開啟（品質 82）', $s['webp']['text'], '自動偵測：WebP 對應到自己、或只對應別的格式時照常' );
+$GLOBALS['ys_test_output_map'] = null;
+
 ys_t_done();
+
+/**
+ * 替身：核心的輸出格式對應（預設只有 HEIC／HEIF）
+ *
+ * @param string $filename  檔名
+ * @param string $mime_type 來源格式
+ */
+function wp_get_image_editor_output_format( $filename, $mime_type ) {
+	$GLOBALS['ys_test_output_map_mime'] = $mime_type;
+	return $GLOBALS['ys_test_output_map'] ?? [ 'image/heic' => 'image/jpeg', 'image/heif' => 'image/jpeg' ];
+}
 
 /**
  * 替身：主機能不能輸出 WebP（預設可以，讓前面各段照舊）

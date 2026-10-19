@@ -13,6 +13,7 @@
 namespace YangSheep\WebpTools\Admin;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
+use YangSheep\WebpTools\Support\YSWebpOutput;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,28 +25,32 @@ final class YSWebpToolsStatus {
     /** 狀態：未開啟 */
     public const STATE_OFF = 'off';
 
-    /** 狀態：開著但不會作用（總開關關閉、沒選格式、沒設上限） */
+    /** 狀態：開著但不會作用（總開關關閉、沒選格式、沒設上限、主機不能輸出 WebP、WebP 被別的外掛對應成別的格式） */
     public const STATE_IDLE = 'idle';
 
     /**
      * 依設定算出各功能的狀態列
      *
-     * @since 1.2.4 第二個參數：主機能不能輸出 WebP（null＝自動偵測）。
+     * @since 1.2.4 第二個參數：主機能不能輸出 WebP；第三個參數：WebP 有沒有被別的外掛對應成別的格式（null＝自動偵測）。
      *
      * @param array<string, mixed> $settings       YSSettingKeys::all() 的結果（缺的鍵用預設值）
      * @param bool|null            $webp_supported 主機能不能輸出 WebP；null 時用 host_supports_webp() 偵測
+     * @param bool|null            $webp_remapped  WebP 有沒有被對應成別的格式；null 時用轉檔同一個判斷 YSWebpOutput::is_remapped()
      * @return list<array{key:string, label:string, state:string, text:string, tab:string, link:string}>
      */
-    public static function items( array $settings, ?bool $webp_supported = null ): array {
+    public static function items( array $settings, ?bool $webp_supported = null, ?bool $webp_remapped = null ): array {
         $settings = array_merge( YSSettingKeys::defaults(), $settings );
         $master   = YSSettingKeys::to_bool( $settings[ YSSettingKeys::MASTER_ENABLED ] );
 
         if ( null === $webp_supported ) {
             $webp_supported = self::host_supports_webp();
         }
+        if ( null === $webp_remapped ) {
+            $webp_remapped = YSWebpOutput::is_remapped();
+        }
 
         return [
-            self::webp_item( $settings, $master, $webp_supported ),
+            self::webp_item( $settings, $master, $webp_supported, $webp_remapped ),
             self::resize_item( $settings, $master ),
         ];
     }
@@ -67,10 +72,11 @@ final class YSWebpToolsStatus {
      *
      * @param array<string, mixed> $settings       YSSettingKeys::all() 的結果
      * @param bool|null            $webp_supported 主機能不能輸出 WebP；null＝自動偵測
+     * @param bool|null            $webp_remapped  WebP 有沒有被對應成別的格式；null＝自動偵測
      */
-    public static function render( array $settings, ?bool $webp_supported = null ): string {
+    public static function render( array $settings, ?bool $webp_supported = null, ?bool $webp_remapped = null ): string {
         $rows = '';
-        foreach ( self::items( $settings, $webp_supported ) as $item ) {
+        foreach ( self::items( $settings, $webp_supported, $webp_remapped ) as $item ) {
             $rows .= sprintf(
                 '<li class="ys-webp-status-item is-%1$s" data-ys-webp-status="%2$s">'
                 . '<span class="ys-webp-status-dot" aria-hidden="true"></span>'
@@ -99,9 +105,10 @@ final class YSWebpToolsStatus {
      * @param array<string, mixed> $settings  設定（已補預設值）
      * @param bool                 $master    總開關
      * @param bool                 $supported 主機能不能輸出 WebP
+     * @param bool                 $remapped  WebP 有沒有被別的外掛對應成別的格式
      * @return array{key:string, label:string, state:string, text:string, tab:string, link:string}
      */
-    private static function webp_item( array $settings, bool $master, bool $supported ): array {
+    private static function webp_item( array $settings, bool $master, bool $supported, bool $remapped ): array {
         $enabled = YSSettingKeys::to_bool( $settings[ YSSettingKeys::WEBP_ENABLED ] );
         $quality = max( 1, min( 100, (int) $settings[ YSSettingKeys::WEBP_QUALITY ] ) );
         $formats = array_intersect(
@@ -122,6 +129,10 @@ final class YSWebpToolsStatus {
             // 1.2.4：主機不能輸出 WebP 時，上傳照常、原圖保留，不會轉
             $state = self::STATE_IDLE;
             $text  = __( '未生效（主機的圖片處理元件不支援 WebP）', 'ys-webp-tools' );
+        } elseif ( $remapped ) {
+            // 1.2.4：別的外掛把 WebP 對應成別的格式時，轉檔會跳過（跟 YSWebpConverter 同一個判斷）
+            $state = self::STATE_IDLE;
+            $text  = __( '未生效（其他外掛會把 WebP 轉成別的格式）', 'ys-webp-tools' );
         } else {
             $state = self::STATE_ON;
             /* translators: %d: WebP 品質 1–100 */
