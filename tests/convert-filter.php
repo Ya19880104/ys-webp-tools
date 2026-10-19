@@ -104,6 +104,25 @@ namespace {
 		if ( is_file( $path ) ) {
 			unlink( $path );
 		}
+		return true;
+	}
+	function wp_is_stream( $path ) {
+		return str_contains( (string) $path, '://' );
+	}
+	/** 照核心：realpath 後確認在目錄底下才刪 */
+	function wp_delete_file_from_directory( $file, $directory ) {
+		$real_file      = realpath( wp_normalize_path( $file ) );
+		$real_directory = realpath( wp_normalize_path( $directory ) );
+		if ( false !== $real_file ) {
+			$real_file = wp_normalize_path( $real_file );
+		}
+		if ( false !== $real_directory ) {
+			$real_directory = wp_normalize_path( $real_directory );
+		}
+		if ( false === $real_file || false === $real_directory || ! str_starts_with( $real_file, trailingslashit( $real_directory ) ) ) {
+			return false;
+		}
+		return wp_delete_file( $file );
 	}
 	function wp_unique_filename( $dir, $name ) {
 		$info = pathinfo( $name );
@@ -141,6 +160,12 @@ namespace {
 	define( 'YS_TEST_UPLOADS', str_replace( '\\', '/', sys_get_temp_dir() ) . '/ys-webp-unit-' . getmypid() . '-' . bin2hex( random_bytes( 3 ) ) );
 	mkdir( YS_TEST_UPLOADS, 0777, true );
 
+	define( 'YS_TEST_OUTSIDE', str_replace( '\\', '/', sys_get_temp_dir() ) . '/ys-webp-outside-' . getmypid() . '-' . bin2hex( random_bytes( 3 ) ) );
+	mkdir( YS_TEST_OUTSIDE, 0777, true );
+
+	if ( is_file( YS_WEBP_TEST_ROOT . '/src/Support/YSUploadsFile.php' ) ) {
+		require_once YS_WEBP_TEST_ROOT . '/src/Support/YSUploadsFile.php';
+	}
 	require_once YS_WEBP_TEST_ROOT . '/src/Modules/YSWebpConverter.php';
 }
 
@@ -464,6 +489,46 @@ namespace YangSheep\WebpTools\Tests {
 	ys_t_eq( 'image/webp', $out['type'], '補傳 thumbnail 照轉' );
 	$out = $c->convert_on_upload( upload( 'after-source-original.jpg', 'image/jpeg' ) );
 	ys_t_eq( 'image/webp', $out['type'], '補傳結束後一般上傳照轉' );
+
+	// 12) 外掛只刪 uploads 資料夾底下的檔（1.2.4，多一層防護）
+	ys_t_settings( $on );
+	reset_calls();
+	$in  = upload( 'inside.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), 'uploads 底下：照常轉好就刪原檔' );
+
+	$outside = YS_TEST_OUTSIDE . '/outside.jpg';
+	file_put_contents( $outside, 'outside-original' );
+	$out = $c->convert_on_upload( [ 'file' => $outside, 'url' => 'http://example.test/outside.jpg', 'type' => 'image/jpeg' ] );
+	ys_t_ok( is_file( $outside ), 'uploads 外面的檔：轉完也不刪' );
+
+	$sneaky = YS_TEST_UPLOADS . '/../' . basename( YS_TEST_OUTSIDE ) . '/sneaky.jpg';
+	file_put_contents( YS_TEST_OUTSIDE . '/sneaky.jpg', 'outside-original' );
+	$c->convert_on_upload( [ 'file' => $sneaky, 'url' => 'http://example.test/sneaky.jpg', 'type' => 'image/jpeg' ] );
+	ys_t_ok( is_file( YS_TEST_OUTSIDE . '/sneaky.jpg' ), '路徑用 .. 繞出 uploads：不刪' );
+
+	$GLOBALS['ys_test_mimes'][45] = 'image/webp';
+	$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 45, 'image_size' => 'thumbnail' ] ) );
+	$side = YS_TEST_OUTSIDE . '/side-150x150.jpg';
+	file_put_contents( $side, 'outside-thumb' );
+	$c->convert_on_upload( [ 'file' => $side, 'url' => 'http://example.test/side-150x150.jpg', 'type' => 'image/jpeg' ] );
+	$in  = upload( 'side-in-150x150.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 45, 'image_size' => 'thumbnail' ] ) );
+	ys_t_ok( is_file( $side ), '補傳的檔在 uploads 外面：不刪' );
+	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), '補傳的檔在 uploads 底下：照常刪原格式' );
+
+	reset_calls();
+	$GLOBALS['ys_test_editor_mode'] = 'jpeg-at-own-path';
+	$odd = YS_TEST_OUTSIDE . '/odd.jpg';
+	file_put_contents( $odd, 'outside-original' );
+	$c->convert_on_upload( [ 'file' => $odd, 'url' => 'http://example.test/odd.jpg', 'type' => 'image/jpeg' ] );
+	ys_t_ok( is_file( $odd ) && is_file( YS_TEST_OUTSIDE . '/odd.webp' ), '存檔失敗的清理也只限 uploads 底下：外面的檔都不刪' );
+
+	foreach ( glob( YS_TEST_OUTSIDE . '/*' ) as $f ) {
+		unlink( $f );
+	}
+	rmdir( YS_TEST_OUTSIDE );
 
 	// 清掉暫存檔
 	foreach ( glob( YS_TEST_UPLOADS . '/*' ) as $f ) {

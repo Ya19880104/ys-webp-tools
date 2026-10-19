@@ -15,6 +15,7 @@
 namespace YangSheep\WebpTools\Modules;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
+use YangSheep\WebpTools\Support\YSUploadsFile;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -100,7 +101,9 @@ class YSThumbnailRegenerator {
                 if ( ! empty( $size['file'] ) ) {
                     $path = $dir . $size['file'];
                     if ( file_exists( $path ) && $path !== $main ) {
-                        wp_delete_file( $path );
+                        if ( ! YSUploadsFile::delete( $path ) ) {
+                            continue; // 不在 uploads 底下：檔不刪，metadata 也留著（1.2.4）
+                        }
                         ++$result['deleted'];
                     }
                 }
@@ -123,9 +126,8 @@ class YSThumbnailRegenerator {
                     continue;
                 }
                 $path = $dir . $size['file'];
-                if ( file_exists( $path ) && $path !== $main ) {
-                    wp_delete_file( $path );
-                    ++$result['deleted'];
+                if ( file_exists( $path ) && $path !== $main && YSUploadsFile::delete( $path ) ) {
+                    ++$result['deleted']; // 只刪 uploads 底下的檔（1.2.4）
                 }
             }
         }

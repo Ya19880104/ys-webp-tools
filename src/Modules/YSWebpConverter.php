@@ -23,6 +23,7 @@
 namespace YangSheep\WebpTools\Modules;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
+use YangSheep\WebpTools\Support\YSUploadsFile;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -106,7 +107,7 @@ class YSWebpConverter {
         // WP 7.1 瀏覽器端處理補傳到既有附件的縮圖、scaled 是從主檔衍生的檔，
         // 附件只記轉好的 WebP，原格式那份沒有人引用、刪附件也不會刪，所以一律不留（1.2.4）。
         if ( $this->rest_sideload_parent > 0 || ! YSSettingKeys::is_on( YSSettingKeys::WEBP_KEEP_ORIGINAL ) ) {
-            wp_delete_file( $source );
+            YSUploadsFile::delete( $source ); // 只刪 uploads 底下的檔
         }
 
         return [
@@ -307,7 +308,7 @@ class YSWebpConverter {
 
         // 存在自己指定的路徑、卻不是 WebP：那是剛建的檔，清掉
         if ( '' !== $saved_mime && 'image/webp' !== $saved_mime ) {
-            wp_delete_file( $saved_path );
+            YSUploadsFile::delete( $saved_path ); // 只刪 uploads 底下的檔
             return false;
         }
 
