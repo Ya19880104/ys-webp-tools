@@ -15,6 +15,7 @@
  *   D. REST POST /wp/v2/media 原始內容上傳（wp_handle_sideload）
  *   E. WP 7.1 瀏覽器端處理：REST 建附件不產縮圖，再由 /wp/v2/media/{id}/sideload 補傳子尺寸
  *   F. wp_upload_bits()：不經過 wp_handle_upload，本來就不轉
+ *   G. 保留原始檔（伺服器那條路），對照 E4 的瀏覽器端處理
  *
  * @package YangSheep\WebpTools\Tests
  */
@@ -63,11 +64,15 @@ function ys_it_eq( $expected, $actual, string $message ): void {
 
 /** 結束時一定還原：設定、附件、檔案、$_POST */
 register_shutdown_function( static function () {
-	$it = $GLOBALS['ys_it'];
+	$it   = $GLOBALS['ys_it'];
+	$dirs = [];
 	foreach ( $it['attachments'] as $id ) {
 		$file = get_attached_file( $id, true );
 		$meta = wp_get_attachment_metadata( $id );
 		$dir  = $file ? trailingslashit( dirname( $file ) ) : '';
+		if ( $dir ) {
+			$dirs[ $dir ] = true;
+		}
 		$all  = $file ? [ $file ] : [];
 		foreach ( (array) ( $meta['sizes'] ?? [] ) as $size ) {
 			if ( ! empty( $size['file'] ) && $dir ) {
@@ -86,6 +91,12 @@ register_shutdown_function( static function () {
 	}
 	foreach ( $it['files'] as $f ) {
 		if ( is_file( $f ) ) {
+			unlink( $f );
+		}
+	}
+	// 刻意保留的上傳原圖（保留原始檔）與萬一留下的檔：測試檔名都以 ys-it- 開頭
+	foreach ( array_keys( $dirs ) as $dir ) {
+		foreach ( glob( $dir . 'ys-it-*' ) ?: [] as $f ) {
 			unlink( $f );
 		}
 	}
@@ -152,6 +163,30 @@ function ys_it_track_attachment( $id ): void {
 
 function ys_it_seen_reset(): void {
 	$GLOBALS['ys_it']['seen'] = [];
+}
+
+/**
+ * 附件資料夾裡以 $prefix 開頭、附件卻沒有引用的檔（$allowed＝刻意保留的檔名，例如保留的上傳原圖）
+ */
+function ys_it_orphans( int $id, string $prefix, array $allowed = [] ): array {
+	$file       = (string) get_attached_file( $id, true );
+	$meta       = wp_get_attachment_metadata( $id );
+	$referenced = [ wp_basename( $file ) ];
+	foreach ( (array) ( $meta['sizes'] ?? [] ) as $size ) {
+		$referenced[] = (string) ( $size['file'] ?? '' );
+	}
+	if ( ! empty( $meta['original_image'] ) ) {
+		$referenced[] = (string) $meta['original_image'];
+	}
+	$orphans = [];
+	foreach ( glob( dirname( $file ) . '/' . $prefix . '*' ) ?: [] as $path ) {
+		$name = wp_basename( $path );
+		if ( ! in_array( $name, $referenced, true ) && ! in_array( $name, $allowed, true ) ) {
+			$orphans[] = $name;
+		}
+	}
+	sort( $orphans );
+	return $orphans;
 }
 
 /** 附件主檔與各尺寸的副檔名 */
@@ -342,6 +377,42 @@ if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
 	$e3 = ys_it_rest_raw( '/wp/v2/media', $png, 'ys-it-e-after.png' );
 	ys_it_track_attachment( (int) ( $e3->get_data()['id'] ?? 0 ) );
 	ys_it_eq( 'image/webp', $e3->get_data()['mime_type'] ?? null, 'E3 補傳結束後一般上傳照轉' );
+
+	// E4 開「保留原始檔」：使用者上傳的原圖保留；瀏覽器補傳的縮圖與 scaled 轉成 WebP 後，原格式那份不能留成孤兒檔
+	Repo::set( K::WEBP_KEEP_ORIGINAL, true );
+	Repo::flush_cache();
+	$big   = ys_it_image( 'big.jpg', 3000, 1800 );
+	$e4    = ys_it_rest_raw( '/wp/v2/media', $big, 'ys-it-e-keep.jpg', [ 'generate_sub_sizes' => false ] );
+	$e4_id = (int) ( $e4->get_data()['id'] ?? 0 );
+	ys_it_track_attachment( $e4_id );
+	$e4_dir = dirname( (string) get_attached_file( $e4_id ) );
+	ys_it_eq( 'image/webp', get_post_mime_type( $e4_id ), 'E4 保留原始檔：主檔轉成 WebP' );
+	ys_it_ok( is_file( $e4_dir . '/ys-it-e-keep.jpg' ), 'E4 保留原始檔：使用者上傳的原圖留著' );
+	$t4     = $GLOBALS['ys_it']['tmp'] . '/t4.jpg';
+	$editor = wp_get_image_editor( $big );
+	$editor->resize( 150, 150, true );
+	$editor->save( $t4, 'image/jpeg' );
+	$s4     = $GLOBALS['ys_it']['tmp'] . '/s4.jpg';
+	$editor = wp_get_image_editor( $big );
+	$editor->resize( 2560, 2560, false );
+	$editor->save( $s4, 'image/jpeg' );
+	$e4t = ys_it_rest_raw( '/wp/v2/media/' . $e4_id . '/sideload', $t4, 'ys-it-e-keep-150x150.jpg', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	ys_it_eq( 'image/webp', $e4t->get_data()['mime_type'] ?? null, 'E4 補傳縮圖轉成 WebP' );
+	ys_it_ok( ! file_exists( $e4_dir . '/ys-it-e-keep-150x150.jpg' ), 'E4 補傳縮圖：原格式那份沒留下' );
+	$e4s = ys_it_rest_raw( '/wp/v2/media/' . $e4_id . '/sideload', $s4, 'ys-it-e-keep-scaled.jpg', [ 'image_size' => 'scaled', 'convert_format' => false ] );
+	ys_it_eq( 200, $e4s->get_status(), 'E4 補傳 scaled 成功' );
+	ys_it_ok( ! file_exists( $e4_dir . '/ys-it-e-keep-scaled.jpg' ), 'E4 補傳 scaled：原格式那份沒留下' );
+	$e4f = ys_it_finalize( $e4_id, [ $e4t->get_data(), $e4s->get_data() ] );
+	ys_it_eq( 200, $e4f->get_status(), 'E4 finalize 成功' );
+	$meta4 = wp_get_attachment_metadata( $e4_id );
+	ys_it_ok(
+		str_ends_with( (string) ( $meta4['file'] ?? '' ), 'ys-it-e-keep-scaled.webp' ) && 'ys-it-e-keep.webp' === ( $meta4['original_image'] ?? '' ),
+		'E4 主檔換成 scaled 的 WebP，original_image 記原本的 WebP'
+	);
+	ys_it_eq( [], ys_it_orphans( $e4_id, 'ys-it-e-keep', [ 'ys-it-e-keep.jpg' ] ), 'E4 沒有孤兒檔（除了刻意保留的上傳原圖）' );
+	Repo::set( K::WEBP_KEEP_ORIGINAL, false );
+	Repo::flush_cache();
+
 	remove_filter( 'wp_client_side_media_processing_enabled', '__return_true' );
 } else {
 	echo "SKIP: E 需要 WordPress 7.1 以上（瀏覽器端處理）\n";
@@ -354,5 +425,18 @@ $f1 = wp_upload_bits( 'ys-it-f-bits.png', null, file_get_contents( $png ) );
 ys_it_track_file( $f1 );
 ys_it_ok( empty( $f1['error'] ) && str_ends_with( (string) $f1['file'], '.png' ), 'F wp_upload_bits：保持原檔（不轉）' );
 ys_it_eq( 0, count( $GLOBALS['ys_it']['seen'] ), 'F wp_upload_bits：不呼叫 filter' );
+
+/* ── G. 保留原始檔（伺服器那條路，對照用）──── */
+Repo::set( K::WEBP_KEEP_ORIGINAL, true );
+Repo::flush_cache();
+$g1 = media_handle_sideload( ys_it_tmp_upload( $jpg, 'ys-it-g-keep.jpg' ), 0 );
+ys_it_track_attachment( $g1 );
+$g_dir = dirname( (string) get_attached_file( (int) $g1 ) );
+ys_it_eq( 'image/webp', get_post_mime_type( $g1 ), 'G 保留原始檔：伺服器那條路主檔轉 WebP' );
+ys_it_ok( is_file( $g_dir . '/ys-it-g-keep.jpg' ), 'G 使用者上傳的原圖留著' );
+ys_it_eq( [ 'webp' ], array_values( array_unique( ys_it_exts( (int) $g1 ) ) ), 'G 縮圖都是 WebP' );
+ys_it_eq( [], ys_it_orphans( (int) $g1, 'ys-it-g-keep', [ 'ys-it-g-keep.jpg' ] ), 'G 沒有孤兒檔（除了刻意保留的上傳原圖）' );
+Repo::set( K::WEBP_KEEP_ORIGINAL, false );
+Repo::flush_cache();
 
 exit( $GLOBALS['ys_it']['fail'] > 0 ? 1 : 0 );

@@ -271,6 +271,55 @@ namespace YangSheep\WebpTools\Tests {
 	$t6 = $c->convert_on_upload( upload( 'odd.png', 'image/png' ) );
 	ys_t_eq( 'image/webp', $t6['type'], '非陣列 handler 不影響預設' );
 
+	// 9) 開「保留原始檔」：使用者上傳的主檔原檔照樣保留；
+	//    WP 7.1 補傳到既有附件的縮圖、scaled 是衍生檔，轉成 WebP 後原格式那份沒有人引用，要刪掉
+	ys_t_settings( array_merge( $on, [ K::WEBP_KEEP_ORIGINAL => true ] ) );
+	reset_calls();
+	$in  = upload( 'keep-main.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( 'image/webp', $out['type'], '保留原始檔：主檔照轉 WebP' );
+	ys_t_ok( file_exists( $in['file'] ), '保留原始檔：使用者上傳的主檔原檔留著' );
+
+	$GLOBALS['ys_test_mimes'][43] = 'image/webp';
+	$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 43 ] ) );
+	$in  = upload( 'keep-main-150x150.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( 'image/webp', $out['type'], '保留原始檔＋補傳縮圖：轉成 WebP' );
+	ys_t_ok( is_file( $out['file'] ), '保留原始檔＋補傳縮圖：WebP 在' );
+	ys_t_ok( ! file_exists( $in['file'] ), '保留原始檔＋補傳縮圖：原格式那份刪掉（附件不會引用它）' );
+	$in  = upload( 'keep-main-scaled.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), '保留原始檔＋補傳 scaled：原格式那份也刪掉' );
+
+	// 補傳的檔沒轉成功、或 filter 不轉：它就是要記在附件上的檔，不能刪
+	$GLOBALS['ys_test_editor_fail'] = true;
+	$in  = upload( 'keep-main-300x188.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( $in === $out && file_exists( $in['file'] ), '補傳縮圖轉檔失敗：原樣回傳、檔案留著' );
+	$GLOBALS['ys_test_editor_fail'] = false;
+	add_filter( YSWebpConverter::FILTER_CONVERT_UPLOAD, static fn () => false );
+	$in  = upload( 'keep-main-768x480.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( $in === $out && file_exists( $in['file'] ), '補傳縮圖 filter 回 false：原樣回傳、檔案留著' );
+	remove_all_filters( YSWebpConverter::FILTER_CONVERT_UPLOAD );
+	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 43 ] ) );
+
+	// 補傳請求結束：一般上傳又照「保留原始檔」保留原檔
+	$in  = upload( 'keep-after.png', 'image/png' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( 'image/webp' === $out['type'] && file_exists( $in['file'] ), '補傳結束後：一般上傳的原檔照樣保留' );
+
+	// 「保留原始檔」關著：主檔與補傳縮圖的原格式都刪（與 1.2.3 相同）
+	ys_t_settings( $on );
+	$in  = upload( 'nokeep-main.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), '不保留原始檔：主檔原檔刪掉' );
+	$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 43 ] ) );
+	$in  = upload( 'nokeep-main-150x150.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), '不保留原始檔：補傳縮圖原格式刪掉' );
+	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 43 ] ) );
+
 	// 清掉暫存檔
 	foreach ( glob( YS_TEST_UPLOADS . '/*' ) as $f ) {
 		unlink( $f );

@@ -3,7 +3,8 @@
  * WebP 轉換模組（需求 1）
  *
  * 上傳圖片時自動轉成 WebP。預設「取代原檔」（刪除原 JPG/PNG），
- * 可透過「保留原始檔」開關保留原檔並存。
+ * 可透過「保留原始檔」開關保留原檔並存。保留的是使用者上傳的那張圖；
+ * WP 7.1 瀏覽器端處理補傳的縮圖是衍生檔，轉好後原格式一律不留。
  *
  * Hook priority 20 —— 晚於自動縮圖（priority 10），對縮小後的圖轉檔。
  *
@@ -86,8 +87,10 @@ class YSWebpConverter {
             return $upload;
         }
 
-        // 取代或保留原檔（安全閥）
-        if ( ! YSSettingKeys::is_on( YSSettingKeys::WEBP_KEEP_ORIGINAL ) ) {
+        // 取代或保留原檔（安全閥）。「保留原始檔」只管使用者上傳的那張圖（附件的主檔）。
+        // WP 7.1 瀏覽器端處理補傳到既有附件的縮圖、scaled 是從主檔衍生的檔，
+        // 附件只記轉好的 WebP，原格式那份沒有人引用、刪附件也不會刪，所以一律不留（1.2.4）。
+        if ( $this->rest_sideload_parent > 0 || ! YSSettingKeys::is_on( YSSettingKeys::WEBP_KEEP_ORIGINAL ) ) {
             wp_delete_file( $source );
         }
 
