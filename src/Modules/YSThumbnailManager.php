@@ -30,13 +30,24 @@ class YSThumbnailManager {
 
     public function __construct() {
         add_filter( 'intermediate_image_sizes_advanced', [ $this, 'filter_sizes' ] );
+        // 1.2.4：「還缺哪些尺寸」清單也要拿掉停用尺寸，見 filter_sizes() 說明
+        add_filter( 'wp_get_missing_image_subsizes', [ $this, 'filter_sizes' ] );
         add_filter( 'big_image_size_threshold', [ $this, 'filter_big_image_threshold' ] );
     }
 
     /**
      * 移除被停用的縮圖尺寸
      *
-     * @param mixed $sizes 即將產生的尺寸陣列
+     * 掛在兩個 filter：
+     * - intermediate_image_sizes_advanced：伺服器上傳時一次產生全部縮圖（wp_create_image_subsizes）。
+     * - wp_get_missing_image_subsizes：WP 7.1 區塊編輯器在瀏覽器端處理圖片時，伺服器不產生縮圖，
+     *   瀏覽器照附件回應的 missing_image_sizes 逐一做好再補傳；這份清單只經過這個 filter。
+     *   上傳中斷後的「補產生缺少的縮圖」（wp_update_image_subsizes）也用同一份清單。
+     *
+     * @since 1.0.0
+     * @since 1.2.4 同時處理 wp_get_missing_image_subsizes。
+     *
+     * @param mixed $sizes 即將產生（或尚缺）的尺寸陣列，以尺寸名稱為鍵
      * @return mixed
      */
     public function filter_sizes( $sizes ) {
@@ -61,6 +72,9 @@ class YSThumbnailManager {
 
     /**
      * 若停用 scaled，則關閉 WP 大圖 -scaled 機制
+     *
+     * WP 7.1 瀏覽器端處理時，REST 首頁的 image_size_threshold 也是取這個 filter 的值，
+     * 回 false（轉成 0）瀏覽器就不做 -scaled，所以兩條路都只需要這一個 filter。
      *
      * @param mixed $threshold 原門檻值
      * @return mixed
