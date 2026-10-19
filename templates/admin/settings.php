@@ -6,6 +6,7 @@
  * @since   1.0.0
  */
 
+use YangSheep\WebpTools\Admin\YSWebpToolsStatus;
 use YangSheep\WebpTools\Settings\YSSettingKeys;
 use YangSheep\WebpTools\Modules\YSThumbnailManager;
 
@@ -70,10 +71,10 @@ $max_height   = (int) ( $s[ YSSettingKeys::RESIZE_MAX_HEIGHT ] ?? 0 );
                     </label>
                 </div>
             </div>
-            <div class="ys-webp-note">
-                <span class="dashicons dashicons-shield-alt"></span>
-                <?php echo esc_html__( '安全提醒：WebP 轉換與自動縮圖預設為關閉，需於對應頁籤明確開啟後才會生效。', 'ys-webp-tools' ); ?>
-            </div>
+            <?php
+            // 目前狀態（1.2.4 起照已儲存的設定顯示；儲存後由 JS 換成新的狀態）
+            echo YSWebpToolsStatus::render( $s ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- render() 內已逐項跳脫
+            ?>
         </div>
     </div>
 

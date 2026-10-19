@@ -59,8 +59,10 @@ class YSWebpToolsAjaxHandler {
         }
 
         wp_send_json_success( [
-            'message'  => __( '設定已儲存', 'ys-webp-tools' ),
-            'settings' => $clean,
+            'message'     => __( '設定已儲存', 'ys-webp-tools' ),
+            'settings'    => $clean,
+            // 一般設定頁的「目前狀態」照剛存好的設定重畫（1.2.4）
+            'status_html' => YSWebpToolsStatus::render( YSSettingKeys::all() ),
         ] );
     }
 

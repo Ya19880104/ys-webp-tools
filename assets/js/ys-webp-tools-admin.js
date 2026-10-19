@@ -3,6 +3,7 @@
  *
  * 頁籤切換 + Range 即時顯示 + AJAX 儲存（JSON）+ 一鍵全關
  * + 批次重生（cleanup/rebuild）+ 內容 URL 掃描/替換 + 浮動通知
+ * + 一般設定的「目前狀態」（連結切頁籤、儲存後更新）
  *
  * @since 1.0.0
  */
@@ -38,6 +39,32 @@
         // 「既有圖片工具」與「說明文件」頁不顯示儲存按鈕
         $( '#ys-webp-savebar' ).toggle( 'help' !== tab && 'tools' !== tab );
     } );
+
+    /**
+     * 「目前狀態」的連結：切到對應頁籤（1.2.4）
+     */
+    $( document ).on( 'click', '[data-ys-webp-goto]', function ( e ) {
+        e.preventDefault();
+        var target = String( $( this ).data( 'ys-webp-goto' ) );
+        var $tab = $( '.ys-webp-tab' ).filter( function () {
+            return String( $( this ).data( 'tab' ) ) === target;
+        } ).first();
+        if ( $tab.length ) {
+            $tab.trigger( 'click' ).trigger( 'focus' );
+        }
+    } );
+
+    /**
+     * 儲存後把「目前狀態」換成伺服器照新設定重畫的內容（容器保留，讓螢幕報讀器念出變化）
+     */
+    function refreshStatus( html ) {
+        var $box = $( '#ys-webp-status' );
+        if ( ! html || ! $box.length ) { return; }
+        var $fresh = $( $.parseHTML( String( html ) ) ).filter( '#ys-webp-status' );
+        if ( $fresh.length ) {
+            $box.html( $fresh.html() );
+        }
+    }
 
     /**
      * Range 即時顯示數值
@@ -99,6 +126,7 @@
             success: function ( response ) {
                 if ( response && response.success ) {
                     showNotice( ysWebpToolsAdmin.i18n.saved, 'success' );
+                    refreshStatus( response.data && response.data.status_html );
                 } else {
                     var msg = ( response && response.data && response.data.message )
                         ? response.data.message : ysWebpToolsAdmin.i18n.error;

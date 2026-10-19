@@ -399,6 +399,88 @@
     height: 18px;
 }
 
+/* ── 一般設定：目前狀態（1.2.4）──────────── */
+.ys-webp-status {
+    margin-top: 16px;
+    padding: 12px 14px;
+    background: var(--ys-adm-info-bg);
+    border-radius: var(--ys-adm-radius);
+    font-size: 13px;
+    color: var(--ys-adm-text);
+}
+
+.ys-webp-status-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-weight: 600;
+}
+
+.ys-webp-status-title .dashicons {
+    color: var(--ys-adm-primary-dark);
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+}
+
+.ys-webp-status-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ys-webp-status-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    margin: 0;
+    padding: 6px 0;
+    border-top: 1px solid rgba(143, 168, 184, 0.25);
+}
+
+.ys-webp-status-item:first-child {
+    border-top: none;
+}
+
+.ys-webp-status-dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ys-adm-text-muted);
+}
+
+.ys-webp-status-item.is-on .ys-webp-status-dot {
+    background: var(--ys-adm-success);
+}
+
+.ys-webp-status-item.is-idle .ys-webp-status-dot {
+    background: var(--ys-adm-warning);
+}
+
+.ys-webp-status-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ys-webp-status-label {
+    font-weight: 600;
+}
+
+.ys-webp-status-link {
+    flex: 0 0 auto;
+    color: var(--ys-adm-primary-dark);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.ys-webp-status-link:hover,
+.ys-webp-status-link:focus {
+    text-decoration: underline;
+}
+
 /* ── 說明文件 ─────────────────────────────── */
 .ys-webp-help h3 {
     font-size: 14px;

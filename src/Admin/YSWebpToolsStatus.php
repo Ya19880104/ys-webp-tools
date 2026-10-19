@@ -1,0 +1,160 @@
+<?php
+/**
+ * 一般設定頁的「目前狀態」
+ *
+ * 取代 1.2.3 以前寫死的「安全提醒：…預設為關閉…」——功能已經打開時，那句話會讓人以為還沒開。
+ * 改成照已儲存的設定，逐項顯示上傳時轉 WebP、自動縮小目前有沒有在作用，並附連結到對應頁籤。
+ * 設定頁第一次輸出與 AJAX 儲存後的更新都用這裡的輸出，文字只有一份。
+ *
+ * @package YangSheep\WebpTools\Admin
+ * @since   1.2.4
+ */
+
+namespace YangSheep\WebpTools\Admin;
+
+use YangSheep\WebpTools\Settings\YSSettingKeys;
+
+defined( 'ABSPATH' ) || exit;
+
+final class YSWebpToolsStatus {
+
+    /** 狀態：作用中 */
+    public const STATE_ON = 'on';
+
+    /** 狀態：未開啟 */
+    public const STATE_OFF = 'off';
+
+    /** 狀態：開著但不會作用（總開關關閉、沒選格式、沒設上限） */
+    public const STATE_IDLE = 'idle';
+
+    /**
+     * 依設定算出各功能的狀態列
+     *
+     * @param array<string, mixed> $settings YSSettingKeys::all() 的結果（缺的鍵用預設值）
+     * @return list<array{key:string, label:string, state:string, text:string, tab:string, link:string}>
+     */
+    public static function items( array $settings ): array {
+        $settings = array_merge( YSSettingKeys::defaults(), $settings );
+        $master   = YSSettingKeys::to_bool( $settings[ YSSettingKeys::MASTER_ENABLED ] );
+
+        return [
+            self::webp_item( $settings, $master ),
+            self::resize_item( $settings, $master ),
+        ];
+    }
+
+    /**
+     * 輸出狀態區塊 HTML（各欄位已跳脫）
+     *
+     * @param array<string, mixed> $settings YSSettingKeys::all() 的結果
+     */
+    public static function render( array $settings ): string {
+        $rows = '';
+        foreach ( self::items( $settings ) as $item ) {
+            $rows .= sprintf(
+                '<li class="ys-webp-status-item is-%1$s" data-ys-webp-status="%2$s">'
+                . '<span class="ys-webp-status-dot" aria-hidden="true"></span>'
+                . '<span class="ys-webp-status-text"><span class="ys-webp-status-label">%3$s</span>%4$s</span>'
+                . '<a href="#" class="ys-webp-status-link" data-ys-webp-goto="%5$s">%6$s</a>'
+                . '</li>',
+                esc_attr( $item['state'] ),
+                esc_attr( $item['key'] ),
+                esc_html( $item['label'] . '：' ),
+                esc_html( $item['text'] ),
+                esc_attr( $item['tab'] ),
+                esc_html( $item['link'] )
+            );
+        }
+
+        return '<div class="ys-webp-status" id="ys-webp-status" aria-live="polite">'
+            . '<div class="ys-webp-status-title"><span class="dashicons dashicons-visibility" aria-hidden="true"></span>'
+            . esc_html__( '目前狀態', 'ys-webp-tools' ) . '</div>'
+            . '<ul class="ys-webp-status-list">' . $rows . '</ul>'
+            . '</div>';
+    }
+
+    /**
+     * 上傳時轉 WebP
+     *
+     * @param array<string, mixed> $settings 設定（已補預設值）
+     * @param bool                 $master   總開關
+     * @return array{key:string, label:string, state:string, text:string, tab:string, link:string}
+     */
+    private static function webp_item( array $settings, bool $master ): array {
+        $enabled = YSSettingKeys::to_bool( $settings[ YSSettingKeys::WEBP_ENABLED ] );
+        $quality = max( 1, min( 100, (int) $settings[ YSSettingKeys::WEBP_QUALITY ] ) );
+        $formats = array_intersect(
+            array_map( 'strtolower', array_map( 'strval', (array) $settings[ YSSettingKeys::WEBP_FORMATS ] ) ),
+            [ 'jpeg', 'png', 'gif' ]
+        );
+
+        if ( ! $enabled ) {
+            $state = self::STATE_OFF;
+            $text  = __( '未開啟', 'ys-webp-tools' );
+        } elseif ( ! $master ) {
+            $state = self::STATE_IDLE;
+            $text  = __( '未生效（總開關已關閉）', 'ys-webp-tools' );
+        } elseif ( empty( $formats ) ) {
+            $state = self::STATE_IDLE;
+            $text  = __( '已開啟，但沒有勾選要轉換的格式', 'ys-webp-tools' );
+        } else {
+            $state = self::STATE_ON;
+            /* translators: %d: WebP 品質 1–100 */
+            $text = sprintf( __( '已開啟（品質 %d）', 'ys-webp-tools' ), $quality );
+        }
+
+        return [
+            'key'   => 'webp',
+            'label' => __( '上傳時轉 WebP', 'ys-webp-tools' ),
+            'state' => $state,
+            'text'  => $text,
+            'tab'   => 'webp',
+            'link'  => __( '前往 WebP 轉換 →', 'ys-webp-tools' ),
+        ];
+    }
+
+    /**
+     * 上傳時自動縮小
+     *
+     * @param array<string, mixed> $settings 設定（已補預設值）
+     * @param bool                 $master   總開關
+     * @return array{key:string, label:string, state:string, text:string, tab:string, link:string}
+     */
+    private static function resize_item( array $settings, bool $master ): array {
+        $enabled = YSSettingKeys::to_bool( $settings[ YSSettingKeys::RESIZE_ENABLED ] );
+        $max_w   = max( 0, (int) $settings[ YSSettingKeys::RESIZE_MAX_WIDTH ] );
+        $max_h   = max( 0, (int) $settings[ YSSettingKeys::RESIZE_MAX_HEIGHT ] );
+
+        if ( ! $enabled ) {
+            $state = self::STATE_OFF;
+            $text  = __( '未開啟', 'ys-webp-tools' );
+        } elseif ( ! $master ) {
+            $state = self::STATE_IDLE;
+            $text  = __( '未生效（總開關已關閉）', 'ys-webp-tools' );
+        } elseif ( $max_w > 0 && $max_h > 0 ) {
+            $state = self::STATE_ON;
+            /* translators: 1: 最大寬度 px, 2: 最大高度 px */
+            $text = sprintf( __( '已開啟（寬度上限 %1$d px、高度上限 %2$d px）', 'ys-webp-tools' ), $max_w, $max_h );
+        } elseif ( $max_w > 0 ) {
+            $state = self::STATE_ON;
+            /* translators: %d: 最大寬度 px */
+            $text = sprintf( __( '已開啟（寬度上限 %d px）', 'ys-webp-tools' ), $max_w );
+        } elseif ( $max_h > 0 ) {
+            $state = self::STATE_ON;
+            /* translators: %d: 最大高度 px */
+            $text = sprintf( __( '已開啟（高度上限 %d px）', 'ys-webp-tools' ), $max_h );
+        } else {
+            $state = self::STATE_IDLE;
+            $text  = __( '已開啟，但沒有設定寬度或高度上限', 'ys-webp-tools' );
+        }
+
+        return [
+            'key'   => 'resize',
+            'label' => __( '自動縮小', 'ys-webp-tools' ),
+            'state' => $state,
+            'text'  => $text,
+            'tab'   => 'resize',
+            'link'  => __( '前往自動縮圖 →', 'ys-webp-tools' ),
+        ];
+    }
+}

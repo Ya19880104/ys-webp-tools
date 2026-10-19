@@ -54,4 +54,52 @@ ys_webp_ui_assert(
 	$failures
 );
 
+// 1.2.4：一般設定的「安全提醒：…預設為關閉…」改成照設定顯示目前狀態，
+// 附連結切到對應頁籤，儲存後由 AJAX 回傳的 status_html 更新。
+$js     = file_get_contents($root . '/assets/js/ys-webp-tools-admin.js');
+$ajax   = file_get_contents($root . '/src/Admin/YSWebpToolsAjaxHandler.php');
+$status = is_file($root . '/src/Admin/YSWebpToolsStatus.php') ? file_get_contents($root . '/src/Admin/YSWebpToolsStatus.php') : '';
+
+ys_webp_ui_assert(
+	!str_contains($template, '預設為關閉')
+		&& !str_contains($template, '安全提醒')
+		&& str_contains($template, 'YSWebpToolsStatus::render( $s )'),
+	'General tab renders the saved status instead of the hard-coded "off by default" note',
+	$failures
+);
+
+ys_webp_ui_assert(
+	str_contains($status, 'data-ys-webp-goto="%5$s"')
+		&& str_contains($status, "'tab'   => 'webp'")
+		&& str_contains($status, "'tab'   => 'resize'")
+		&& str_contains($template, 'data-tab="webp"')
+		&& str_contains($template, 'data-tab="resize"'),
+	'Status links point at tabs that exist in the template',
+	$failures
+);
+
+ys_webp_ui_assert(
+	str_contains($js, "'[data-ys-webp-goto]'")
+		&& str_contains($js, "\$tab.trigger( 'click' )")
+		&& str_contains($js, 'refreshStatus( response.data && response.data.status_html )')
+		&& str_contains($js, "\$box.html( \$fresh.html() )"),
+	'JS switches tabs from status links and refreshes the status after saving',
+	$failures
+);
+
+ys_webp_ui_assert(
+	str_contains($ajax, "'status_html' => YSWebpToolsStatus::render( YSSettingKeys::all() )"),
+	'Save response carries the re-rendered status',
+	$failures
+);
+
+ys_webp_ui_assert(
+	(bool) preg_match('/\.ys-webp-status\s*\{/', $css)
+		&& (bool) preg_match('/\.ys-webp-status-item\.is-on \.ys-webp-status-dot\s*\{[^}]*--ys-adm-success/s', $css)
+		&& (bool) preg_match('/\.ys-webp-status-item\.is-idle \.ys-webp-status-dot\s*\{[^}]*--ys-adm-warning/s', $css)
+		&& (bool) preg_match('/\.ys-webp-status-item\s*\{[^}]*flex-wrap:\s*wrap/s', $css),
+	'Status block is styled (on/idle colours, wraps on narrow screens)',
+	$failures
+);
+
 exit($failures > 0 ? 1 : 0);
