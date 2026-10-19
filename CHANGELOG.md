@@ -4,6 +4,20 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.0.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.2.4] - 2026-10-19
+
+### 新增
+
+- **filter `ys_webp_tools_convert_upload`**：參數 `( bool $convert, array $file )`，回傳 `false` 就保留原檔、不轉 WebP；只在設定本來就會轉時呼叫，不影響自動縮圖。所有上傳入口都會經過：媒體庫視窗、媒體新增頁、區塊編輯器（REST）、`media_handle_sideload()`／`media_sideload_image()`、WP-CLI 匯入，以及 WordPress 7.1 瀏覽器端處理時補傳的縮圖（預設跟著主檔格式，同一個附件不會一半 WebP 一半原格式）。README 附「通知信用的 Logo 維持原圖」範例。
+
+### 變更
+
+- **一般設定改顯示目前狀態**：拿掉寫死的「安全提醒：WebP 轉換與自動縮圖預設為關閉」，改成照已儲存的設定顯示「上傳時轉 WebP」（已開啟與品質，或未開啟）與「自動縮小」（已開啟與寬高上限，或未開啟）；總開關關閉、沒勾格式、沒設上限時標成未生效。每項附連結到對應頁籤，儲存後立即更新。
+
+### 修正
+
+- **WordPress 7.1 瀏覽器端處理時「停用縮圖尺寸」不生效**：區塊編輯器改由瀏覽器做縮圖時，伺服器用 `wp_get_missing_image_subsizes()` 告訴瀏覽器要做哪些尺寸，這份清單之前沒有拿掉停用的尺寸（例如 medium_large 照樣產生）。現在一併拿掉；上傳中斷後補做縮圖時也不會補出停用的尺寸。
+
 ## [1.2.3] - 2026-07-28
 
 ### 修正
