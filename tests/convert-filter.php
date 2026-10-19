@@ -58,6 +58,11 @@ namespace {
 			return true;
 		}
 		public function save( $path, $mime ) {
+			// 照核心 get_output_format()：存成不同格式時會不帶參數再呼叫 set_quality()，
+			// 品質改回 wp_editor_set_quality 的結果（WebP 預設 86），先前 set_quality( 82 ) 的值被蓋掉
+			if ( 'image/webp' === $mime ) {
+				$this->quality = (int) apply_filters( 'wp_editor_set_quality', 86, 'image/webp', [] );
+			}
 			$GLOBALS['ys_test_editor_saves'][] = [ $this->source, $path, $mime, $this->quality ];
 			if ( ! empty( $GLOBALS['ys_test_editor_fail'] ) ) {
 				return new WP_Error( 'save_failed', 'fail' );
@@ -200,6 +205,7 @@ namespace YangSheep\WebpTools\Tests {
 		$GLOBALS['ys_test_editor_mode']  = '';
 		remove_all_filters( YSWebpConverter::FILTER_CONVERT_UPLOAD );
 		remove_all_filters( 'image_editor_output_format' );
+		remove_all_filters( 'wp_editor_set_quality' );
 	}
 
 	function filter_calls(): array {
@@ -547,6 +553,27 @@ namespace YangSheep\WebpTools\Tests {
 		unlink( $f );
 	}
 	rmdir( YS_TEST_OUTSIDE );
+
+	// 13) 「WebP 品質」設定要真的用到（審查第 2 輪 R2；1.0.0 起一律是核心預設 86）
+	foreach ( [ 10, 82, 100 ] as $q ) {
+		ys_t_settings( array_merge( $on, [ K::WEBP_QUALITY => $q ] ) );
+		reset_calls();
+		$c->convert_on_upload( upload( "quality-{$q}.jpg", 'image/jpeg' ) );
+		ys_t_eq( $q, $GLOBALS['ys_test_editor_saves'][0][3] ?? null, "品質設定 {$q}：存 WebP 時用的就是 {$q}" );
+	}
+	ys_t_settings( $on );
+
+	// 存檔期間的品質 closure 用完就拿掉；別的外掛掛的 wp_editor_set_quality 不受影響
+	reset_calls();
+	$jpeg_only = static function ( $quality, $mime_type = '' ) {
+		return 'image/jpeg' === $mime_type ? 70 : $quality;
+	};
+	add_filter( 'wp_editor_set_quality', $jpeg_only, 10, 2 );
+	$c->convert_on_upload( upload( 'quality-hooks.jpg', 'image/jpeg' ) );
+	ys_t_eq( 82, $GLOBALS['ys_test_editor_saves'][0][3] ?? null, '別的外掛只管 JPEG 品質時，WebP 照設定 82' );
+	ys_t_eq( 1, array_sum( array_map( 'count', $GLOBALS['ys_test_hooks']['wp_editor_set_quality'] ?? [] ) ), '轉完之後 wp_editor_set_quality 上只剩別的外掛那一個（外掛自己的 closure 已拿掉）' );
+	ys_t_eq( 70, apply_filters( 'wp_editor_set_quality', 82, 'image/jpeg', [] ), '之後存 JPEG 的品質照別的外掛的設定' );
+	ys_t_eq( 86, apply_filters( 'wp_editor_set_quality', 86, 'image/webp', [] ), '之後核心自己存 WebP 時回到核心預設（外掛的設定沒有殘留）' );
 
 	// 清掉暫存檔
 	foreach ( glob( YS_TEST_UPLOADS . '/*' ) as $f ) {

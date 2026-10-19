@@ -266,11 +266,22 @@ class YSWebpConverter {
         $keep_webp = static function () {
             return [];
         };
+
+        // 「WebP 品質」設定（1.2.4，審查第 2 輪 R2）：核心 save() 轉格式時會不帶參數再呼叫
+        // set_quality()，品質被改回 wp_editor_set_quality 給 WebP 的預設 86；1.0.0 起設定一直沒用到。
+        // 存檔期間用自己的 closure 讓 WebP 回傳設定值，其他格式原樣交回，finally 拿掉。
+        $quality      = max( 1, min( 100, (int) YSSettingKeys::get( YSSettingKeys::WEBP_QUALITY ) ) );
+        $webp_quality = static function ( $value, $mime_type = '' ) use ( $quality ) {
+            return 'image/webp' === $mime_type ? $quality : $value;
+        };
+
         add_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
+        add_filter( 'wp_editor_set_quality', $webp_quality, PHP_INT_MAX, 2 );
         try {
-            return $this->save_as_webp( $source, $webp_path );
+            return $this->save_as_webp( $source, $webp_path, $quality );
         } finally {
             remove_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
+            remove_filter( 'wp_editor_set_quality', $webp_quality, PHP_INT_MAX );
         }
     }
 
@@ -283,9 +294,10 @@ class YSWebpConverter {
      *
      * @param string $source    來源檔路徑
      * @param string $webp_path 要存出的 WebP 路徑（存檔前確認不存在）
+     * @param int    $quality   WebP 品質 1–100（設定值）
      * @return string|false 存好的 WebP 路徑；不轉或失敗回 false（任何既有的檔都不動）
      */
-    private function save_as_webp( string $source, string $webp_path ) {
+    private function save_as_webp( string $source, string $webp_path, int $quality ) {
         // 要求能輸出 WebP：核心會優先挑兩種格式都支援的編輯器（例如 Imagick 不支援、GD 支援時改用 GD）
         $editor = wp_get_image_editor( $source, [ 'output_mime_type' => 'image/webp' ] );
         if ( is_wp_error( $editor ) || ! $editor->supports_mime_type( 'image/webp' ) ) {
@@ -297,8 +309,6 @@ class YSWebpConverter {
             return false;
         }
 
-        $quality = (int) YSSettingKeys::get( YSSettingKeys::WEBP_QUALITY );
-        $quality = max( 1, min( 100, $quality ) );
         $editor->set_quality( $quality );
 
         $result = $editor->save( $webp_path, 'image/webp' );
