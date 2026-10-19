@@ -45,6 +45,16 @@ class YSWebpConverter {
      */
     private int $rest_sideload_parent = 0;
 
+    /**
+     * 同一個補傳請求的 image_size（可能是單一名稱或名稱陣列）
+     *
+     * @var string[]
+     */
+    private array $rest_sideload_sizes = [];
+
+    /** WP 7.1 補傳時，核心刻意保留的原始格式檔（例如 HEIC 旁邊的原檔），絕不轉 */
+    private const SIZE_SOURCE_ORIGINAL = 'source_original';
+
     public function __construct() {
         add_filter( 'wp_handle_upload', [ $this, 'convert_on_upload' ], 20 );
         add_filter( 'rest_request_before_callbacks', [ $this, 'remember_rest_sideload' ], 10, 3 );
@@ -75,6 +85,11 @@ class YSWebpConverter {
 
         $source = $upload['file'] ?? '';
         if ( ! $source || ! file_exists( $source ) ) {
+            return $upload;
+        }
+
+        // 補傳的 source_original 是核心刻意留下的原始格式檔，不轉也不問 filter（1.2.4）
+        if ( $this->rest_sideload_parent > 0 && in_array( self::SIZE_SOURCE_ORIGINAL, $this->rest_sideload_sizes, true ) ) {
             return $upload;
         }
 
@@ -135,7 +150,7 @@ class YSWebpConverter {
     }
 
     /**
-     * REST 請求開始：若是 WP 7.1 子尺寸補傳，記下所屬附件
+     * REST 請求開始：若是 WP 7.1 子尺寸補傳，記下所屬附件與 image_size
      *
      * @param mixed $response 目前的回應（通常是 null）
      * @param mixed $handler  路由處理資訊
@@ -145,6 +160,8 @@ class YSWebpConverter {
     public function remember_rest_sideload( $response, $handler, $request ) {
         if ( $request instanceof \WP_REST_Request && self::is_rest_sideload( $handler ) ) {
             $this->rest_sideload_parent = absint( $request['id'] );
+            $size                       = $request['image_size'];
+            $this->rest_sideload_sizes  = array_map( 'strval', is_array( $size ) ? array_values( $size ) : [ $size ] );
         }
         return $response;
     }
@@ -160,6 +177,7 @@ class YSWebpConverter {
     public function forget_rest_sideload( $response, $handler, $request ) {
         if ( self::is_rest_sideload( $handler ) ) {
             $this->rest_sideload_parent = 0;
+            $this->rest_sideload_sizes  = [];
         }
         return $response;
     }

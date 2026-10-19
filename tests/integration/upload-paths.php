@@ -413,6 +413,30 @@ if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
 	Repo::set( K::WEBP_KEEP_ORIGINAL, false );
 	Repo::flush_cache();
 
+	// E5 補傳 image_size=source_original（核心保留的原始格式檔）：不轉，原檔照留，附件記原格式（審查 CE4）
+	foreach ( [ true, false ] as $keep ) {
+		$label = $keep ? '保留原始檔開' : '保留原始檔關';
+		$tag   = $keep ? 'keep' : 'nokeep';
+		Repo::set( K::WEBP_KEEP_ORIGINAL, $keep );
+		Repo::flush_cache();
+		$e5    = ys_it_rest_raw( '/wp/v2/media', $jpg, 'ys-it-e5-' . $tag . '.jpg', [ 'generate_sub_sizes' => false ] );
+		$e5_id = (int) ( $e5->get_data()['id'] ?? 0 );
+		ys_it_track_attachment( $e5_id );
+		$e5_dir = dirname( (string) get_attached_file( $e5_id ) );
+		ys_it_seen_reset();
+		$e5s = ys_it_rest_raw( '/wp/v2/media/' . $e5_id . '/sideload', $jpg, 'ys-it-e5-' . $tag . '-source.jpg', [ 'image_size' => 'source_original', 'convert_format' => false ] );
+		ys_it_eq( 200, $e5s->get_status(), "E5 {$label}：補傳 source_original 成功" );
+		ys_it_eq( 'ys-it-e5-' . $tag . '-source.jpg', $e5s->get_data()['file'] ?? null, "E5 {$label}：回傳的檔名維持 .jpg" );
+		ys_it_ok( is_file( $e5_dir . '/ys-it-e5-' . $tag . '-source.jpg' ), "E5 {$label}：原格式檔留著" );
+		ys_it_ok( ! file_exists( $e5_dir . '/ys-it-e5-' . $tag . '-source.webp' ), "E5 {$label}：沒有轉出 .webp" );
+		ys_it_eq( 0, count( $GLOBALS['ys_it']['seen'] ), "E5 {$label}：不問 filter" );
+		$e5f = ys_it_finalize( $e5_id, [ $e5s->get_data() ] );
+		ys_it_eq( 200, $e5f->get_status(), "E5 {$label}：finalize 成功" );
+		ys_it_eq( 'ys-it-e5-' . $tag . '-source.jpg', wp_get_attachment_metadata( $e5_id )['source_image'] ?? null, "E5 {$label}：附件的 source_image 記原格式檔" );
+	}
+	Repo::set( K::WEBP_KEEP_ORIGINAL, false );
+	Repo::flush_cache();
+
 	remove_filter( 'wp_client_side_media_processing_enabled', '__return_true' );
 } else {
 	echo "SKIP: E 需要 WordPress 7.1 以上（瀏覽器端處理）\n";

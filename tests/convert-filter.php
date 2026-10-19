@@ -431,6 +431,40 @@ namespace YangSheep\WebpTools\Tests {
 	ys_t_eq( 'image/webp', $out['type'], '核心掛了 __return_empty_array 時照樣轉' );
 	ys_t_eq( 100, has_filter( 'image_editor_output_format', '__return_empty_array' ), '轉完之後，核心掛的 __return_empty_array 還在' );
 
+	// 11) WP 7.1 補傳 image_size=source_original（核心刻意保留的原始格式檔，例如 HEIC）：不轉、原檔照留
+	$GLOBALS['ys_test_mimes'][44] = 'image/webp';
+	foreach ( [ true, false ] as $keep ) {
+		ys_t_settings( array_merge( $on, [ K::WEBP_KEEP_ORIGINAL => $keep ] ) );
+		reset_calls();
+		$label = $keep ? '保留原始檔開' : '保留原始檔關';
+		$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44, 'image_size' => 'source_original' ] ) );
+		$in  = upload( 'src-orig-' . ( $keep ? 'keep' : 'nokeep' ) . '.jpg', 'image/jpeg' );
+		$out = $c->convert_on_upload( $in );
+		$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44, 'image_size' => 'source_original' ] ) );
+		ys_t_eq( $in, $out, "source_original（{$label}）：原樣回傳" );
+		ys_t_ok( is_file( $in['file'] ), "source_original（{$label}）：原格式檔留著" );
+		ys_t_eq( [], $GLOBALS['ys_test_editor_opens'], "source_original（{$label}）：沒開影像編輯器" );
+		ys_t_eq( 0, count( filter_calls() ), "source_original（{$label}）：不問 filter（不是可以轉的檔）" );
+	}
+	ys_t_settings( $on );
+
+	// 同一個請求參數若是陣列也一樣（核心只送字串，第三方 client 可能送陣列）
+	reset_calls();
+	$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44, 'image_size' => [ 'source_original' ] ] ) );
+	$in  = upload( 'src-orig-array.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44 ] ) );
+	ys_t_ok( $in === $out && is_file( $in['file'] ), 'source_original（陣列）：不轉、原檔留著' );
+
+	// 一般補傳縮圖照轉；補傳結束後一般上傳也照轉
+	reset_calls();
+	$c->remember_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44, 'image_size' => 'thumbnail' ] ) );
+	$out = $c->convert_on_upload( upload( 'src-orig-150x150.jpg', 'image/jpeg' ) );
+	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 44, 'image_size' => 'thumbnail' ] ) );
+	ys_t_eq( 'image/webp', $out['type'], '補傳 thumbnail 照轉' );
+	$out = $c->convert_on_upload( upload( 'after-source-original.jpg', 'image/jpeg' ) );
+	ys_t_eq( 'image/webp', $out['type'], '補傳結束後一般上傳照轉' );
+
 	// 清掉暫存檔
 	foreach ( glob( YS_TEST_UPLOADS . '/*' ) as $f ) {
 		unlink( $f );
