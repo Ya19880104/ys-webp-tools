@@ -4,7 +4,7 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.0.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
-## [1.2.4] - 2026-10-19
+## [1.2.4] - 2026-10-20
 
 ### 新增
 
