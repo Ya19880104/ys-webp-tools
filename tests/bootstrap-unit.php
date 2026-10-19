@@ -72,6 +72,21 @@ function add_action( $hook, $callback, $priority = 10, $accepted_args = 1 ) {
 function remove_all_filters( $hook ) {
 	unset( $GLOBALS['ys_test_hooks'][ $hook ] );
 }
+function remove_filter( $hook, $callback, $priority = 10 ) {
+	if ( empty( $GLOBALS['ys_test_hooks'][ $hook ][ $priority ] ) ) {
+		return false;
+	}
+	foreach ( $GLOBALS['ys_test_hooks'][ $hook ][ $priority ] as $i => $entry ) {
+		if ( $entry[0] === $callback ) {
+			unset( $GLOBALS['ys_test_hooks'][ $hook ][ $priority ][ $i ] );
+			if ( empty( $GLOBALS['ys_test_hooks'][ $hook ][ $priority ] ) ) {
+				unset( $GLOBALS['ys_test_hooks'][ $hook ][ $priority ] );
+			}
+			return true;
+		}
+	}
+	return false;
+}
 function has_filter( $hook, $callback = false ) {
 	if ( empty( $GLOBALS['ys_test_hooks'][ $hook ] ) ) {
 		return false;
@@ -87,6 +102,15 @@ function has_filter( $hook, $callback = false ) {
 		}
 	}
 	return false;
+}
+function __return_true() {
+	return true;
+}
+function __return_false() {
+	return false;
+}
+function __return_empty_array() {
+	return [];
 }
 function apply_filters( $hook, $value, ...$args ) {
 	$GLOBALS['ys_test_filter_calls'][ $hook ][] = array_merge( [ $value ], $args );

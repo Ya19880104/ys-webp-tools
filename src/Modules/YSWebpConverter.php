@@ -233,8 +233,40 @@ class YSWebpConverter {
             }
         }
 
-        $editor = wp_get_image_editor( $source );
-        if ( is_wp_error( $editor ) ) {
+        // 取編輯器與存檔期間，不讓 image_editor_output_format 把格式改掉：
+        // 改了格式，副檔名就跟著改，可能寫到別的附件的同名檔（1.2.4）。
+        // 用自己的 closure，不用 __return_empty_array——核心補傳時也掛它，移除時不能把核心的拿掉。
+        $keep_webp = static function () {
+            return [];
+        };
+        add_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
+        try {
+            return $this->save_as_webp( $source, $webp_path );
+        } finally {
+            remove_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
+        }
+    }
+
+    /**
+     * 用能輸出 WebP 的編輯器存出 $webp_path；失敗時只會清掉自己剛建的那個路徑
+     *
+     * 1.2.3 以前：取編輯器沒指定輸出格式，WP 預設先選 Imagick；Imagick 不支援 WebP 時，
+     * 核心改存預設的 JPEG、檔名也改成 .jpg，接著被當成「轉檔失敗的檔」刪掉——
+     * 來源是 JPEG 就刪到上傳原圖，來源是 PNG 就覆寫、刪掉同名 .jpg（可能是別的附件的主檔）。
+     *
+     * @param string $source    來源檔路徑
+     * @param string $webp_path 要存出的 WebP 路徑（存檔前確認不存在）
+     * @return string|false 存好的 WebP 路徑；不轉或失敗回 false（任何既有的檔都不動）
+     */
+    private function save_as_webp( string $source, string $webp_path ) {
+        // 要求能輸出 WebP：核心會優先挑兩種格式都支援的編輯器（例如 Imagick 不支援、GD 支援時改用 GD）
+        $editor = wp_get_image_editor( $source, [ 'output_mime_type' => 'image/webp' ] );
+        if ( is_wp_error( $editor ) || ! $editor->supports_mime_type( 'image/webp' ) ) {
+            return false; // 主機不能輸出 WebP：不轉、不刪，原檔原樣保留
+        }
+
+        // 目的檔在這之前就存在（例如剛好被別的請求建立）：不覆寫，也不能當成自己的檔清掉
+        if ( file_exists( $webp_path ) ) {
             return false;
         }
 
@@ -247,14 +279,17 @@ class YSWebpConverter {
             return false;
         }
 
-        $saved_path = $result['path'] ?? $webp_path;
-        $saved_mime = $result['mime-type'] ?? '';
+        $saved_path = (string) ( $result['path'] ?? $webp_path );
+        $saved_mime = (string) ( $result['mime-type'] ?? '' );
 
-        // 環境不支援 webp 時，editor 可能存成其他格式 → 視為失敗並清理
-        if ( $saved_mime && 'image/webp' !== $saved_mime ) {
-            if ( file_exists( $saved_path ) ) {
-                wp_delete_file( $saved_path );
-            }
+        // 編輯器把路徑改掉了：不知道寫到哪個檔，那可能是來源或別的附件的檔，一律不刪、不採用
+        if ( wp_normalize_path( $saved_path ) !== wp_normalize_path( $webp_path ) ) {
+            return false;
+        }
+
+        // 存在自己指定的路徑、卻不是 WebP：那是剛建的檔，清掉
+        if ( '' !== $saved_mime && 'image/webp' !== $saved_mime ) {
+            wp_delete_file( $saved_path );
             return false;
         }
 

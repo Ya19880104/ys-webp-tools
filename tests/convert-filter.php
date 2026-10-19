@@ -2,9 +2,10 @@
 /**
  * ys_webp_tools_convert_upload（1.2.4）：轉檔前最後一關的 filter
  *
- * 不載入 WordPress，影像編輯器用替身（只記錄有沒有被叫、寫出假檔），
+ * 不載入 WordPress，影像編輯器用替身（照核心 get_output_format 的順序決定存成什麼、寫出假檔），
  * 驗證：預設照轉、回 false 保留原檔、只在設定會轉時才問、
- * WP 7.1 子尺寸補傳時預設跟著主檔格式，以及 README 範例（看 $_POST）。
+ * WP 7.1 子尺寸補傳時預設跟著主檔格式、README 範例（看 $_POST），
+ * 以及主機不能輸出 WebP 時不轉、不刪（第 10 段）。
  *
  * 執行：php tests/convert-filter.php
  *
@@ -39,9 +40,19 @@ namespace {
 	class WP_REST_Controller {}
 	class WP_REST_Attachments_Controller extends WP_REST_Controller {}
 
+	/**
+	 * 影像編輯器替身。save() 照核心 WP_Image_Editor::get_output_format() 的順序：
+	 * 先套 image_editor_output_format 的對應，再檢查能不能輸出，不能就改存預設的 JPEG（副檔名跟著改）。
+	 * $GLOBALS['ys_test_editor_webp']＝能不能輸出 WebP；ys_test_editor_mode：
+	 *   'jpeg-at-source'＝說自己支援 WebP，save 卻回傳「路徑＝來源、mime＝jpeg」（不寫檔）；
+	 *   'jpeg-at-own-path'＝在指定的 .webp 路徑寫出 JPEG。
+	 */
 	final class YS_Test_Editor {
 		public int $quality = 0;
 		public function __construct( public string $source ) {}
+		public function supports_mime_type( $mime ) {
+			return 'image/webp' !== $mime || ! empty( $GLOBALS['ys_test_editor_webp'] );
+		}
 		public function set_quality( $quality ) {
 			$this->quality = (int) $quality;
 			return true;
@@ -51,17 +62,43 @@ namespace {
 			if ( ! empty( $GLOBALS['ys_test_editor_fail'] ) ) {
 				return new WP_Error( 'save_failed', 'fail' );
 			}
-			file_put_contents( $path, 'RIFF-fake-webp' );
-			return [ 'path' => $path, 'file' => basename( $path ), 'mime-type' => 'image/webp' ];
+			$mode = $GLOBALS['ys_test_editor_mode'] ?? '';
+			if ( 'jpeg-at-source' === $mode ) {
+				return [ 'path' => $this->source, 'file' => basename( $this->source ), 'mime-type' => 'image/jpeg' ];
+			}
+			if ( 'jpeg-at-own-path' === $mode ) {
+				file_put_contents( $path, 'JPEG-at-webp-path' );
+				return [ 'path' => $path, 'file' => basename( $path ), 'mime-type' => 'image/jpeg' ];
+			}
+			$map = apply_filters( 'image_editor_output_format', [ 'image/heic' => 'image/jpeg' ], $path, $mime );
+			if ( isset( $map[ $mime ] ) && $this->supports_mime_type( $map[ $mime ] ) ) {
+				$mime = $map[ $mime ];
+			}
+			if ( ! $this->supports_mime_type( $mime ) ) {
+				$mime = 'image/jpeg';
+			}
+			$ext   = [ 'image/webp' => 'webp', 'image/jpeg' => 'jpg', 'image/png' => 'png' ][ $mime ] ?? 'jpg';
+			$final = preg_replace( '/\.[^.\/]+$/', '.' . $ext, $path );
+			file_put_contents( $final, 'image/webp' === $mime ? 'RIFF-fake-webp' : 'JPEG-written-by-editor' );
+			return [ 'path' => $final, 'file' => basename( $final ), 'mime-type' => $mime ];
 		}
 	}
 
 	function is_wp_error( $thing ) {
 		return $thing instanceof WP_Error;
 	}
-	function wp_get_image_editor( $path ) {
+	function wp_get_image_editor( $path, $args = [] ) {
 		$GLOBALS['ys_test_editor_opens'][] = $path;
+		$GLOBALS['ys_test_editor_args'][]  = $args;
 		return new YS_Test_Editor( (string) $path );
+	}
+	function wp_normalize_path( $path ) {
+		$path = str_replace( '\\', '/', (string) $path );
+		$path = preg_replace( '|(?<=.)/+|', '/', $path );
+		if ( ':' === substr( $path, 1, 1 ) ) {
+			$path = ucfirst( $path );
+		}
+		return $path;
 	}
 	function wp_delete_file( $path ) {
 		if ( is_file( $path ) ) {
@@ -123,10 +160,14 @@ namespace YangSheep\WebpTools\Tests {
 
 	function reset_calls(): void {
 		$GLOBALS['ys_test_editor_opens'] = [];
+		$GLOBALS['ys_test_editor_args']  = [];
 		$GLOBALS['ys_test_editor_saves'] = [];
 		$GLOBALS['ys_test_filter_calls'] = [];
 		$GLOBALS['ys_test_editor_fail']  = false;
+		$GLOBALS['ys_test_editor_webp']  = true;
+		$GLOBALS['ys_test_editor_mode']  = '';
 		remove_all_filters( YSWebpConverter::FILTER_CONVERT_UPLOAD );
+		remove_all_filters( 'image_editor_output_format' );
 	}
 
 	function filter_calls(): array {
@@ -319,6 +360,76 @@ namespace YangSheep\WebpTools\Tests {
 	$out = $c->convert_on_upload( $in );
 	ys_t_ok( 'image/webp' === $out['type'] && ! file_exists( $in['file'] ), '不保留原始檔：補傳縮圖原格式刪掉' );
 	$c->forget_rest_sideload( null, $sideload, new \WP_REST_Request( [ 'id' => 43 ] ) );
+
+	// 10) 主機的圖片編輯器不能輸出 WebP（例如 Imagick 沒有 WEBP、GD 沒編 WebP）：不轉、不刪任何檔（1.2.4，1.0.0 起的問題）
+	ys_t_settings( $on );
+	reset_calls();
+	$in  = upload( 'cam.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( [ 'output_mime_type' => 'image/webp' ], $GLOBALS['ys_test_editor_args'][0] ?? null, '取編輯器時要求能輸出 WebP（核心會優先挑兩種格式都支援的那個）' );
+	ys_t_eq( 'image/webp', $out['type'], '能輸出 WebP 時照轉' );
+
+	reset_calls();
+	$GLOBALS['ys_test_editor_webp'] = false;
+	$in  = upload( 'nowebp.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( $in, $out, '不能輸出 WebP：原樣回傳' );
+	ys_t_ok( is_file( $in['file'] ) && 'original-nowebp.jpg' === file_get_contents( $in['file'] ), '不能輸出 WebP：上傳的 JPEG 原圖還在、內容沒被覆寫' );
+	ys_t_ok( ! file_exists( YS_TEST_UPLOADS . '/nowebp.webp' ), '不能輸出 WebP：沒有產生 .webp' );
+
+	ys_t_settings( array_merge( $on, [ K::WEBP_KEEP_ORIGINAL => true ] ) );
+	reset_calls();
+	$GLOBALS['ys_test_editor_webp'] = false;
+	$in  = upload( 'nowebp-keep.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( $in === $out && is_file( $in['file'] ), '不能輸出 WebP＋保留原始檔：原圖還在' );
+	ys_t_settings( $on );
+
+	// 別的附件的同名主檔：PNG 轉不成 WebP 時，核心會改存成同名 .jpg
+	reset_calls();
+	$GLOBALS['ys_test_editor_webp'] = false;
+	file_put_contents( YS_TEST_UPLOADS . '/shared.jpg', 'other-attachment-main' );
+	$in  = upload( 'shared.png', 'image/png' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( $in === $out && is_file( $in['file'] ), '不能輸出 WebP：PNG 原圖還在' );
+	ys_t_ok( is_file( YS_TEST_UPLOADS . '/shared.jpg' ) && 'other-attachment-main' === file_get_contents( YS_TEST_UPLOADS . '/shared.jpg' ), '不能輸出 WebP：別的附件的同名 .jpg 沒被覆寫、沒被刪' );
+
+	// 編輯器說支援 WebP，save 卻回傳「路徑＝來源、mime＝jpeg」：路徑被改掉，一律不刪
+	reset_calls();
+	$GLOBALS['ys_test_editor_mode'] = 'jpeg-at-source';
+	$in  = upload( 'odd-editor.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( $in, $out, 'save 回傳來源路徑＋jpeg：原樣回傳' );
+	ys_t_ok( is_file( $in['file'] ), 'save 回傳來源路徑＋jpeg：來源還在' );
+
+	// 在自己指定的 .webp 路徑存出不是 WebP 的檔：那是剛建的檔，清掉；來源不動
+	reset_calls();
+	$GLOBALS['ys_test_editor_mode'] = 'jpeg-at-own-path';
+	$in  = upload( 'own-path.jpg', 'image/jpeg' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_ok( $in === $out && is_file( $in['file'] ), '自己的 .webp 路徑存成 jpeg：來源還在' );
+	ys_t_ok( ! file_exists( YS_TEST_UPLOADS . '/own-path.webp' ), '自己的 .webp 路徑存成 jpeg：剛建的檔清掉' );
+
+	// 別的外掛把 image/webp 對應成別的格式：存檔時不受影響，不會寫到別人的同名檔
+	reset_calls();
+	file_put_contents( YS_TEST_UPLOADS . '/remap.jpg', 'other-attachment-main' );
+	add_filter( 'image_editor_output_format', static function ( $formats ) {
+		$formats['image/webp'] = 'image/jpeg';
+		return $formats;
+	} );
+	$in  = upload( 'remap.png', 'image/png' );
+	$out = $c->convert_on_upload( $in );
+	ys_t_eq( 'image/webp', $out['type'], '別的外掛改輸出格式：照樣存成 WebP' );
+	ys_t_eq( YS_TEST_UPLOADS . '/remap.webp', $out['file'], '別的外掛改輸出格式：存在自己指定的 .webp' );
+	ys_t_ok( is_file( YS_TEST_UPLOADS . '/remap.jpg' ) && 'other-attachment-main' === file_get_contents( YS_TEST_UPLOADS . '/remap.jpg' ), '別的外掛改輸出格式：別的附件的同名 .jpg 沒被動到' );
+	ys_t_eq( 1, array_sum( array_map( 'count', $GLOBALS['ys_test_hooks']['image_editor_output_format'] ?? [] ) ), '轉完之後，image_editor_output_format 上沒有殘留外掛自己的 callback' );
+
+	// 核心在 WP 7.1 補傳（convert_format=false）時掛 __return_empty_array：外掛只能移除自己的 closure
+	reset_calls();
+	add_filter( 'image_editor_output_format', '__return_empty_array', 100 );
+	$out = $c->convert_on_upload( upload( 'core-cb.jpg', 'image/jpeg' ) );
+	ys_t_eq( 'image/webp', $out['type'], '核心掛了 __return_empty_array 時照樣轉' );
+	ys_t_eq( 100, has_filter( 'image_editor_output_format', '__return_empty_array' ), '轉完之後，核心掛的 __return_empty_array 還在' );
 
 	// 清掉暫存檔
 	foreach ( glob( YS_TEST_UPLOADS . '/*' ) as $f ) {
