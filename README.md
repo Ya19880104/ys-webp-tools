@@ -44,6 +44,47 @@ YANGSHEEP DESIGN 圖片優化外掛 — 上傳自動轉 WebP、自動縮圖、�
 - 支援 JPG／JPEG／PNG（`.jpg` 與 `.jpeg` 同屬 image/jpeg，皆可轉換）。
 - 「批次重新產生縮圖」會刪除既有縮圖後重建，無法復原，執行前建議備份。
 
+## 開發者：讓特定上傳保留原檔
+
+`ys_webp_tools_convert_upload` 在每張圖真的要轉成 WebP 之前呼叫，回傳 `false` 就保留原檔、不轉 WebP。
+
+- 參數：`( bool $convert, array $file )`
+  - `$convert`：預設 `true`。
+  - `$file`：`wp_handle_upload` 的結果，含 `file`（伺服器上的完整路徑）、`url`、`type`（MIME）。
+- 只在設定本來就會轉的時候才呼叫：總開關與「上傳時轉 WebP」都開著，而且格式在「要轉換的來源格式」裡。
+- 只影響轉檔；「自動縮圖」照設定執行。
+- 經過這個 filter 的入口：媒體庫視窗（wp.media）、媒體 → 新增媒體檔案、區塊編輯器上傳（REST）、`media_handle_sideload()`／`media_sideload_image()`、WP-CLI `wp media import`、WordPress 7.1 瀏覽器端處理時補傳的縮圖。`wp_upload_bits()` 不走上傳流程，本來就不會轉。
+- WordPress 7.1 區塊編輯器在瀏覽器端處理圖片時，縮圖是做好後一張張補傳到同一個附件。這時 `$convert` 的預設值跟著主檔：主檔是 WebP 才轉，主檔保留原格式就不轉，同一個附件的格式才會一致。
+
+### 範例：通知信用的 Logo 維持原圖
+
+Outlook 桌面版不顯示 WebP，只出現在信件裡的 Logo 可以保留原本的 PNG／JPG。
+
+1. 在「選擇信件 Logo」的媒體庫視窗，替上傳器加一個 multipart 參數（名稱由你的外掛決定，這裡用 `myplugin_upload_context`）：
+
+```js
+var frame = wp.media( { title: '信件 Logo', library: { type: 'image' }, multiple: false } );
+frame.on( 'uploader:ready', function () {
+	frame.uploader.uploader.param( 'myplugin_upload_context', 'email_logo' );
+} );
+frame.open();
+```
+
+2. 在 filter 裡判斷這個參數。媒體庫視窗的上傳由 `async-upload.php` 處理，filter 執行時參數就在同一個請求的 `$_POST` 裡（`async-upload.php` 已先檢查過 nonce 與上傳權限）：
+
+```php
+add_filter( 'ys_webp_tools_convert_upload', function ( $convert, $file ) {
+	$context = isset( $_POST['myplugin_upload_context'] ) ? sanitize_key( wp_unslash( $_POST['myplugin_upload_context'] ) ) : '';
+	if ( 'email_logo' === $context ) {
+		return false;
+	}
+	return $convert;
+}, 10, 2 );
+```
+
+- 參數只帶在那個媒體庫視窗的上傳器上，其他地方上傳照常轉檔；從媒體庫挑既有的圖不會重新處理。
+- 區塊編輯器上傳時，在 `mediaUpload` 的 `additionalData` 帶同名參數一樣有效。
+
 ## 技術資訊
 
 - 命名空間：`YangSheep\WebpTools`（PSR-4，`src/`）

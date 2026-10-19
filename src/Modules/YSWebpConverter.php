@@ -7,6 +7,12 @@
  *
  * Hook priority 20 —— 晚於自動縮圖（priority 10），對縮小後的圖轉檔。
  *
+ * 所有上傳入口最後都經過 wp_handle_upload 這個 filter（媒體庫視窗、媒體新增頁、
+ * REST 上傳、媒體側載 media_handle_sideload／media_sideload_image、WP-CLI 匯入、
+ * WP 7.1 瀏覽器端處理補傳的子尺寸），所以轉檔只在這裡做一次判斷。
+ * 每次真的要轉之前都會問 ys_webp_tools_convert_upload，回 false 就保留原檔。
+ * wp_upload_bits() 不經過這個 filter，本來就不會轉。
+ *
  * 核心轉換邏輯參考 plugins-reference/image-sizes/app/Controllers/Common/Convert_Webp.php
  *
  * @package YangSheep\WebpTools\Modules
@@ -28,8 +34,20 @@ class YSWebpConverter {
         'gif'  => 'image/gif',
     ];
 
+    /** 對外 filter：決定這個上傳檔要不要轉成 WebP */
+    public const FILTER_CONVERT_UPLOAD = 'ys_webp_tools_convert_upload';
+
+    /**
+     * 目前這個 REST 請求若是 WP 7.1 的子尺寸補傳（/wp/v2/media/{id}/sideload），記下所屬附件 ID
+     *
+     * @var int 0 = 不是補傳
+     */
+    private int $rest_sideload_parent = 0;
+
     public function __construct() {
         add_filter( 'wp_handle_upload', [ $this, 'convert_on_upload' ], 20 );
+        add_filter( 'rest_request_before_callbacks', [ $this, 'remember_rest_sideload' ], 10, 3 );
+        add_filter( 'rest_request_after_callbacks', [ $this, 'forget_rest_sideload' ], 10, 3 );
     }
 
     /**
@@ -59,6 +77,10 @@ class YSWebpConverter {
             return $upload;
         }
 
+        if ( ! $this->should_convert( $upload ) ) {
+            return $upload;
+        }
+
         $webp_path = $this->convert_to_webp( $source );
         if ( ! $webp_path ) {
             return $upload;
@@ -74,6 +96,82 @@ class YSWebpConverter {
             'url'  => $this->path_to_url( $webp_path ),
             'type' => 'image/webp',
         ];
+    }
+
+    /**
+     * 設定已決定要轉之後，最後再問一次外部 filter
+     *
+     * 一般上傳預設轉。WP 7.1 瀏覽器端處理補傳子尺寸時，預設跟著主檔：
+     * 主檔已是 WebP 才轉，主檔保留原格式（例如 filter 回 false）就不轉，
+     * 同一個附件的各尺寸格式才會一致。
+     *
+     * @param array $upload wp_handle_upload 結果（file/url/type）
+     */
+    private function should_convert( array $upload ): bool {
+        $default = true;
+        if ( $this->rest_sideload_parent > 0 ) {
+            $default = ( 'image/webp' === get_post_mime_type( $this->rest_sideload_parent ) );
+        }
+
+        /**
+         * 決定這個上傳的圖要不要轉成 WebP。
+         *
+         * 只在設定本來就會轉的時候才呼叫：總開關與「上傳時轉 WebP」都開著，
+         * 且檔案格式在「要轉換的來源格式」裡。回 false 就保留原檔、不轉 WebP；
+         * 「自動縮圖」不受影響。
+         *
+         * 媒體庫視窗（wp.media）上傳器帶的 multipart 參數，在這個 filter 執行時
+         * 就在同一個請求的 $_POST 裡，可以用來判斷上傳的用途。
+         *
+         * @since 1.2.4
+         *
+         * @param bool  $convert 預設 true（WP 7.1 子尺寸補傳時跟著主檔格式）。
+         * @param array $file    wp_handle_upload 的結果：file（伺服器上的完整路徑）、url、type（MIME）。
+         */
+        return (bool) apply_filters( self::FILTER_CONVERT_UPLOAD, $default, $upload );
+    }
+
+    /**
+     * REST 請求開始：若是 WP 7.1 子尺寸補傳，記下所屬附件
+     *
+     * @param mixed $response 目前的回應（通常是 null）
+     * @param mixed $handler  路由處理資訊
+     * @param mixed $request  WP_REST_Request
+     * @return mixed 原樣回傳
+     */
+    public function remember_rest_sideload( $response, $handler, $request ) {
+        if ( $request instanceof \WP_REST_Request && self::is_rest_sideload( $handler ) ) {
+            $this->rest_sideload_parent = absint( $request['id'] );
+        }
+        return $response;
+    }
+
+    /**
+     * REST 請求結束：清掉補傳記號
+     *
+     * @param mixed $response 回應
+     * @param mixed $handler  路由處理資訊
+     * @param mixed $request  WP_REST_Request
+     * @return mixed 原樣回傳
+     */
+    public function forget_rest_sideload( $response, $handler, $request ) {
+        if ( self::is_rest_sideload( $handler ) ) {
+            $this->rest_sideload_parent = 0;
+        }
+        return $response;
+    }
+
+    /**
+     * 判斷路由是否為核心附件控制器的子尺寸補傳（WP 7.1 起才有）
+     *
+     * @param mixed $handler 路由處理資訊
+     */
+    private static function is_rest_sideload( $handler ): bool {
+        $callback = is_array( $handler ) ? ( $handler['callback'] ?? null ) : null;
+        return is_array( $callback )
+            && isset( $callback[0], $callback[1] )
+            && $callback[0] instanceof \WP_REST_Attachments_Controller
+            && 'sideload_item' === $callback[1];
     }
 
     /**

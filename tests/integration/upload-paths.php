@@ -1,0 +1,358 @@
+<?php
+/**
+ * 整合測試：每個上傳入口都會問 ys_webp_tools_convert_upload（1.2.4）
+ *
+ * 要在已啟用本外掛的 WordPress 裡跑，PHP 需有 GD 或 Imagick 的 WebP：
+ *   php -d extension=gd wp-cli.phar eval-file tests/integration/upload-paths.php --path=站台路徑
+ *
+ * 會暫時改本外掛設定、建立測試附件，結束（含中途失敗）時還原設定、刪掉附件與檔案。
+ * 只能在測試站跑。
+ *
+ * 入口：
+ *   A. wp_handle_upload()：媒體庫視窗、媒體新增頁、REST multipart 上傳最後都走這裡（context=upload）
+ *   B. media_handle_upload()：async-upload.php 建附件的同一個函式
+ *   C. media_handle_sideload()：media_sideload_image()、WP-CLI 匯入（context=sideload）
+ *   D. REST POST /wp/v2/media 原始內容上傳（wp_handle_sideload）
+ *   E. WP 7.1 瀏覽器端處理：REST 建附件不產縮圖，再由 /wp/v2/media/{id}/sideload 補傳子尺寸
+ *   F. wp_upload_bits()：不經過 wp_handle_upload，本來就不轉
+ *
+ * @package YangSheep\WebpTools\Tests
+ */
+
+use YangSheep\WebpTools\Database\YSWebpToolsSettingsRepo as Repo;
+use YangSheep\WebpTools\Modules\YSWebpConverter;
+use YangSheep\WebpTools\Settings\YSSettingKeys as K;
+
+if ( ! defined( 'ABSPATH' ) || ! class_exists( YSWebpConverter::class ) ) {
+	fwrite( STDERR, "SKIP: 需要在啟用 YS WebP Tools 的 WordPress 裡執行（wp eval-file）\n" );
+	exit( 2 );
+}
+if ( ! function_exists( 'imagecreatetruecolor' ) || ! wp_image_editor_supports( [ 'mime_type' => 'image/webp' ] ) ) {
+	fwrite( STDERR, "SKIP: PHP 沒有可輸出 WebP 的影像函式庫\n" );
+	exit( 2 );
+}
+
+require_once ABSPATH . 'wp-admin/includes/file.php';
+require_once ABSPATH . 'wp-admin/includes/media.php';
+require_once ABSPATH . 'wp-admin/includes/image.php';
+
+$GLOBALS['ys_it'] = [
+	'pass'        => 0,
+	'fail'        => 0,
+	'attachments' => [],
+	'files'       => [],
+	'settings'    => K::all(),
+	'seen'        => [],
+	'tmp'         => trailingslashit( get_temp_dir() ) . 'ys-webp-it-' . wp_generate_password( 6, false ),
+];
+
+function ys_it_ok( bool $condition, string $message ): void {
+	if ( $condition ) {
+		++$GLOBALS['ys_it']['pass'];
+		echo "PASS: {$message}\n";
+		return;
+	}
+	++$GLOBALS['ys_it']['fail'];
+	echo "FAIL: {$message}\n";
+}
+
+function ys_it_eq( $expected, $actual, string $message ): void {
+	$ok = ( $expected === $actual );
+	ys_it_ok( $ok, $ok ? $message : $message . ' — expected ' . var_export( $expected, true ) . ', got ' . var_export( $actual, true ) );
+}
+
+/** 結束時一定還原：設定、附件、檔案、$_POST */
+register_shutdown_function( static function () {
+	$it = $GLOBALS['ys_it'];
+	foreach ( $it['attachments'] as $id ) {
+		$file = get_attached_file( $id, true );
+		$meta = wp_get_attachment_metadata( $id );
+		$dir  = $file ? trailingslashit( dirname( $file ) ) : '';
+		$all  = $file ? [ $file ] : [];
+		foreach ( (array) ( $meta['sizes'] ?? [] ) as $size ) {
+			if ( ! empty( $size['file'] ) && $dir ) {
+				$all[] = $dir . $size['file'];
+			}
+		}
+		if ( ! empty( $meta['original_image'] ) && $dir ) {
+			$all[] = $dir . $meta['original_image'];
+		}
+		wp_delete_attachment( $id, true );
+		foreach ( $all as $f ) {
+			if ( is_file( $f ) ) {
+				unlink( $f ); // Windows 上 wp_delete_attachment 不一定刪得到子尺寸
+			}
+		}
+	}
+	foreach ( $it['files'] as $f ) {
+		if ( is_file( $f ) ) {
+			unlink( $f );
+		}
+	}
+	foreach ( glob( $it['tmp'] . '/*' ) ?: [] as $f ) {
+		unlink( $f );
+	}
+	if ( is_dir( $it['tmp'] ) ) {
+		rmdir( $it['tmp'] );
+	}
+	foreach ( $it['settings'] as $key => $value ) {
+		Repo::set( $key, $value );
+	}
+	Repo::flush_cache();
+	$_POST = [];
+	$after = K::all();
+	$same  = ( wp_json_encode( $after ) === wp_json_encode( $it['settings'] ) );
+	echo ( $same ? 'CLEANUP: 設定已還原' : 'CLEANUP-FAIL: 設定沒有還原' ) . '，刪除附件 ' . count( $it['attachments'] ) . " 個\n";
+	echo 'SUMMARY: pass=' . $it['pass'] . ' fail=' . $it['fail'] . ' php=' . PHP_VERSION . ' wp=' . get_bloginfo( 'version' ) . "\n";
+} );
+
+wp_mkdir_p( $GLOBALS['ys_it']['tmp'] );
+wp_set_current_user( 1 );
+
+// E 段要用 WP 7.1 的子尺寸補傳路由：必須在 REST 伺服器第一次建立前打開瀏覽器端處理
+if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
+	add_filter( 'wp_client_side_media_processing_enabled', '__return_true' );
+}
+
+/** 產生測試圖 */
+function ys_it_image( string $name, int $w, int $h ): string {
+	$path = $GLOBALS['ys_it']['tmp'] . '/src-' . $name;
+	$im   = imagecreatetruecolor( $w, $h );
+	imagefilledrectangle( $im, 0, 0, $w, $h, imagecolorallocate( $im, 143, 168, 184 ) );
+	imagefilledellipse( $im, intdiv( $w, 2 ), intdiv( $h, 2 ), intdiv( $w, 2 ), intdiv( $h, 2 ), imagecolorallocate( $im, 125, 171, 142 ) );
+	str_ends_with( $name, '.png' ) ? imagepng( $im, $path ) : imagejpeg( $im, $path, 90 );
+	return $path;
+}
+
+/** 複製成一個「剛上傳的暫存檔」，回傳 $_FILES 形狀 */
+function ys_it_tmp_upload( string $src, string $name ): array {
+	$tmp = wp_tempnam( $name );
+	copy( $src, $tmp );
+	$GLOBALS['ys_it']['files'][] = $tmp;
+	return [
+		'name'     => $name,
+		'type'     => wp_check_filetype( $name )['type'],
+		'tmp_name' => $tmp,
+		'error'    => 0,
+		'size'     => filesize( $tmp ),
+	];
+}
+
+function ys_it_track_file( array $result ): void {
+	if ( ! empty( $result['file'] ) ) {
+		$GLOBALS['ys_it']['files'][] = $result['file'];
+	}
+}
+
+function ys_it_track_attachment( $id ): void {
+	if ( is_int( $id ) && $id > 0 ) {
+		$GLOBALS['ys_it']['attachments'][] = $id;
+	}
+}
+
+function ys_it_seen_reset(): void {
+	$GLOBALS['ys_it']['seen'] = [];
+}
+
+/** 附件主檔與各尺寸的副檔名 */
+function ys_it_exts( int $id ): array {
+	$meta = wp_get_attachment_metadata( $id );
+	$exts = [ 'main' => strtolower( pathinfo( (string) get_attached_file( $id ), PATHINFO_EXTENSION ) ) ];
+	foreach ( (array) ( $meta['sizes'] ?? [] ) as $name => $size ) {
+		$exts[ $name ] = strtolower( pathinfo( (string) $size['file'], PATHINFO_EXTENSION ) );
+	}
+	return $exts;
+}
+
+// 測試設定：轉 WebP 開、品質 82，其餘預設
+foreach ( [
+	K::MASTER_ENABLED     => true,
+	K::WEBP_ENABLED       => true,
+	K::WEBP_QUALITY       => 82,
+	K::WEBP_FORMATS       => [ 'jpeg', 'png' ],
+	K::WEBP_KEEP_ORIGINAL => false,
+	K::RESIZE_ENABLED     => false,
+	K::DISABLED_SIZES     => [],
+] as $key => $value ) {
+	Repo::set( $key, $value );
+}
+Repo::flush_cache();
+
+// README 範例 filter（一字不差），外加一個記錄器排在後面
+add_filter( 'ys_webp_tools_convert_upload', function ( $convert, $file ) {
+	$context = isset( $_POST['myplugin_upload_context'] ) ? sanitize_key( wp_unslash( $_POST['myplugin_upload_context'] ) ) : '';
+	if ( 'email_logo' === $context ) {
+		return false;
+	}
+	return $convert;
+}, 10, 2 );
+add_filter( 'ys_webp_tools_convert_upload', static function ( $convert, $file ) {
+	$GLOBALS['ys_it']['seen'][] = [ 'file' => wp_basename( $file['file'] ), 'type' => $file['type'], 'convert' => $convert, 'keys' => array_keys( $file ) ];
+	return $convert;
+}, 99, 2 );
+
+$png = ys_it_image( 'logo.png', 600, 300 );
+$jpg = ys_it_image( 'photo.jpg', 900, 600 );
+
+/* ── A. wp_handle_upload() ─────────────────────────── */
+ys_it_seen_reset();
+$_POST = [ 'action' => 'upload-attachment', 'myplugin_upload_context' => 'email_logo' ];
+$file  = ys_it_tmp_upload( $png, 'ys-it-a-logo.png' );
+$a1    = wp_handle_upload( $file, [ 'test_form' => false, 'action' => 'ys_webp_it_upload' ] );
+ys_it_track_file( $a1 );
+ys_it_eq( 'image/png', $a1['type'] ?? null, 'A wp_handle_upload：帶 email_logo 時保留 PNG' );
+ys_it_ok( str_ends_with( (string) ( $a1['file'] ?? '' ), '.png' ) && is_file( (string) $a1['file'] ), 'A 原檔留在 uploads' );
+ys_it_eq( 1, count( $GLOBALS['ys_it']['seen'] ), 'A filter 被呼叫一次' );
+ys_it_eq( false, $GLOBALS['ys_it']['seen'][0]['convert'] ?? null, 'A filter 執行時讀得到 $_POST 的 myplugin_upload_context' );
+ys_it_eq( [ 'file', 'url', 'type' ], $GLOBALS['ys_it']['seen'][0]['keys'] ?? null, 'A filter 第二個參數是 wp_handle_upload 結果（file／url／type）' );
+
+ys_it_seen_reset();
+$_POST = [ 'action' => 'upload-attachment' ];
+$file  = ys_it_tmp_upload( $png, 'ys-it-a-banner.png' );
+$a2    = wp_handle_upload( $file, [ 'test_form' => false, 'action' => 'ys_webp_it_upload' ] );
+ys_it_track_file( $a2 );
+ys_it_eq( 'image/webp', $a2['type'] ?? null, 'A wp_handle_upload：沒帶參數照轉 WebP' );
+ys_it_ok( is_file( (string) $a2['file'] ) && ! file_exists( str_replace( '.webp', '.png', (string) $a2['file'] ) ), 'A 照轉時刪掉原 PNG' );
+ys_it_eq( true, $GLOBALS['ys_it']['seen'][0]['convert'] ?? null, 'A 沒帶參數 filter 收到 true' );
+
+/* ── B. media_handle_upload()（async-upload.php 用的函式）──── */
+ys_it_seen_reset();
+$_POST  = [ 'action' => 'upload-attachment', 'myplugin_upload_context' => 'email_logo' ];
+$_FILES = [ 'async-upload' => ys_it_tmp_upload( $png, 'ys-it-b-logo.png' ) ];
+$b1     = media_handle_upload( 'async-upload', 0, [], [ 'test_form' => false, 'action' => 'ys_webp_it_upload' ] );
+ys_it_track_attachment( $b1 );
+ys_it_ok( is_int( $b1 ), 'B media_handle_upload：建立附件' );
+ys_it_eq( 'image/png', get_post_mime_type( $b1 ), 'B 帶 email_logo：附件是 PNG' );
+$exts = ys_it_exts( (int) $b1 );
+ys_it_eq( [ 'png' ], array_values( array_unique( $exts ) ), 'B 帶 email_logo：主檔與縮圖都是 PNG' );
+
+ys_it_seen_reset();
+$_POST  = [ 'action' => 'upload-attachment' ];
+$_FILES = [ 'async-upload' => ys_it_tmp_upload( $jpg, 'ys-it-b-photo.jpg' ) ];
+$b2     = media_handle_upload( 'async-upload', 0, [], [ 'test_form' => false, 'action' => 'ys_webp_it_upload' ] );
+ys_it_track_attachment( $b2 );
+ys_it_eq( 'image/webp', get_post_mime_type( $b2 ), 'B 沒帶參數：附件是 WebP' );
+$exts = ys_it_exts( (int) $b2 );
+ys_it_eq( [ 'webp' ], array_values( array_unique( $exts ) ), 'B 沒帶參數：主檔與縮圖都是 WebP' );
+ys_it_ok( count( $exts ) >= 3, 'B 有產生縮圖' );
+$_FILES = [];
+
+/* ── C. media_handle_sideload()（media_sideload_image、WP-CLI 匯入）──── */
+ys_it_seen_reset();
+$_POST = [ 'myplugin_upload_context' => 'email_logo' ];
+$c1    = media_handle_sideload( ys_it_tmp_upload( $png, 'ys-it-c-logo.png' ), 0 );
+ys_it_track_attachment( $c1 );
+ys_it_eq( 'image/png', get_post_mime_type( $c1 ), 'C media_handle_sideload：filter 回 false 保留 PNG' );
+ys_it_eq( 1, count( $GLOBALS['ys_it']['seen'] ), 'C filter 被呼叫一次' );
+
+ys_it_seen_reset();
+$_POST = [];
+$c2    = media_handle_sideload( ys_it_tmp_upload( $jpg, 'ys-it-c-photo.jpg' ), 0 );
+ys_it_track_attachment( $c2 );
+ys_it_eq( 'image/webp', get_post_mime_type( $c2 ), 'C media_handle_sideload：預設照轉' );
+
+/* ── D. REST POST /wp/v2/media 原始內容（wp_handle_sideload）──── */
+$keep_by_name = static function ( $convert, $file ) {
+	return 'ys-it-d-keep.png' === wp_basename( $file['file'] ) ? false : $convert;
+};
+add_filter( 'ys_webp_tools_convert_upload', $keep_by_name, 20, 2 );
+
+function ys_it_finalize( int $id, array $sub_sizes ): WP_REST_Response {
+	$request = new WP_REST_Request( 'POST', '/wp/v2/media/' . $id . '/finalize' );
+	$request->set_param( 'sub_sizes', $sub_sizes );
+	return rest_do_request( $request );
+}
+
+function ys_it_rest_raw( string $route, string $src, string $name, array $params = [] ): WP_REST_Response {
+	$request = new WP_REST_Request( 'POST', $route );
+	$request->set_header( 'content-type', wp_check_filetype( $name )['type'] );
+	$request->set_header( 'content-disposition', 'attachment; filename=' . $name );
+	$request->set_body( file_get_contents( $src ) );
+	foreach ( $params as $k => $v ) {
+		$request->set_param( $k, $v );
+	}
+	return rest_do_request( $request );
+}
+
+ys_it_seen_reset();
+$d1 = ys_it_rest_raw( '/wp/v2/media', $png, 'ys-it-d-keep.png' );
+ys_it_track_attachment( (int) ( $d1->get_data()['id'] ?? 0 ) );
+ys_it_eq( 201, $d1->get_status(), 'D REST 原始內容上傳成功' );
+ys_it_eq( 'image/png', $d1->get_data()['mime_type'] ?? null, 'D REST：filter 回 false 保留 PNG' );
+
+ys_it_seen_reset();
+$d2 = ys_it_rest_raw( '/wp/v2/media', $jpg, 'ys-it-d-photo.jpg' );
+ys_it_track_attachment( (int) ( $d2->get_data()['id'] ?? 0 ) );
+ys_it_eq( 'image/webp', $d2->get_data()['mime_type'] ?? null, 'D REST：預設照轉' );
+ys_it_eq( 1, count( $GLOBALS['ys_it']['seen'] ), 'D REST：filter 被呼叫一次' );
+
+/* ── E. WP 7.1 瀏覽器端處理：子尺寸補傳跟著主檔 ──── */
+if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
+	$routes = rest_get_server()->get_routes();
+	ys_it_ok( isset( $routes['/wp/v2/media/(?P<id>[\d]+)/sideload'] ), 'E 子尺寸補傳路由存在' );
+
+	// E1 主檔照轉成 WebP → 補傳的 JPEG 縮圖也轉
+	ys_it_seen_reset();
+	$e1 = ys_it_rest_raw( '/wp/v2/media', $jpg, 'ys-it-e-photo.jpg', [ 'generate_sub_sizes' => false ] );
+	$e1_id = (int) ( $e1->get_data()['id'] ?? 0 );
+	ys_it_track_attachment( $e1_id );
+	ys_it_eq( 'image/webp', get_post_mime_type( $e1_id ), 'E1 主檔轉成 WebP' );
+	ys_it_eq( [], (array) ( wp_get_attachment_metadata( $e1_id )['sizes'] ?? [] ), 'E1 伺服器沒有產生縮圖（交給瀏覽器）' );
+	$thumb = $GLOBALS['ys_it']['tmp'] . '/thumb.jpg';
+	$editor = wp_get_image_editor( $jpg );
+	$editor->resize( 150, 150, true );
+	$editor->save( $thumb, 'image/jpeg' );
+	$base = pathinfo( (string) get_attached_file( $e1_id ), PATHINFO_FILENAME );
+	ys_it_seen_reset();
+	$e1s = ys_it_rest_raw( '/wp/v2/media/' . $e1_id . '/sideload', $thumb, $base . '-150x150.jpg', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	ys_it_eq( 200, $e1s->get_status(), 'E1 補傳 thumbnail 成功' );
+	ys_it_eq( 'image/webp', $e1s->get_data()['mime_type'] ?? null, 'E1 主檔是 WebP：補傳的縮圖也轉 WebP' );
+	ys_it_eq( true, $GLOBALS['ys_it']['seen'][0]['convert'] ?? null, 'E1 filter 收到 true' );
+	$e1f = ys_it_finalize( $e1_id, [ $e1s->get_data() ] );
+	ys_it_eq( 200, $e1f->get_status(), 'E1 finalize 成功' );
+	$meta = wp_get_attachment_metadata( $e1_id );
+	ys_it_ok( str_ends_with( (string) ( $meta['sizes']['thumbnail']['file'] ?? '' ), '.webp' ), 'E1 finalize 後 thumbnail 記在附件上且是 .webp' );
+
+	// E2 主檔保留 PNG（filter 只對主檔回 false）→ 補傳的 PNG 縮圖預設也保留
+	add_filter( 'ys_webp_tools_convert_upload', $e2_keep = static function ( $convert, $file ) {
+		return 'ys-it-e-logo.png' === wp_basename( $file['file'] ) ? false : $convert;
+	}, 20, 2 );
+	ys_it_seen_reset();
+	$e2 = ys_it_rest_raw( '/wp/v2/media', $png, 'ys-it-e-logo.png', [ 'generate_sub_sizes' => false ] );
+	$e2_id = (int) ( $e2->get_data()['id'] ?? 0 );
+	ys_it_track_attachment( $e2_id );
+	ys_it_eq( 'image/png', get_post_mime_type( $e2_id ), 'E2 主檔保留 PNG' );
+	$thumb2 = $GLOBALS['ys_it']['tmp'] . '/thumb2.png';
+	$editor = wp_get_image_editor( $png );
+	$editor->resize( 150, 150, true );
+	$editor->save( $thumb2, 'image/png' );
+	ys_it_seen_reset();
+	$e2s = ys_it_rest_raw( '/wp/v2/media/' . $e2_id . '/sideload', $thumb2, 'ys-it-e-logo-150x150.png', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	ys_it_eq( 200, $e2s->get_status(), 'E2 補傳 thumbnail 成功' );
+	ys_it_eq( 'image/png', $e2s->get_data()['mime_type'] ?? null, 'E2 主檔是 PNG：補傳的縮圖預設也保留 PNG' );
+	ys_it_eq( false, $GLOBALS['ys_it']['seen'][0]['convert'] ?? null, 'E2 filter 收到 false（跟著主檔）' );
+	ys_it_ok( ! file_exists( dirname( (string) get_attached_file( $e2_id ) ) . '/ys-it-e-logo-150x150.webp' ), 'E2 沒有多出 WebP 縮圖' );
+	$e2f = ys_it_finalize( $e2_id, [ $e2s->get_data() ] );
+	ys_it_eq( 200, $e2f->get_status(), 'E2 finalize 成功' );
+	ys_it_ok( str_ends_with( (string) ( wp_get_attachment_metadata( $e2_id )['sizes']['thumbnail']['file'] ?? '' ), '.png' ), 'E2 finalize 後 thumbnail 記在附件上且是 .png' );
+	remove_filter( 'ys_webp_tools_convert_upload', $e2_keep, 20 );
+
+	// E3 補傳請求結束後，一般上傳恢復預設照轉
+	ys_it_seen_reset();
+	$e3 = ys_it_rest_raw( '/wp/v2/media', $png, 'ys-it-e-after.png' );
+	ys_it_track_attachment( (int) ( $e3->get_data()['id'] ?? 0 ) );
+	ys_it_eq( 'image/webp', $e3->get_data()['mime_type'] ?? null, 'E3 補傳結束後一般上傳照轉' );
+	remove_filter( 'wp_client_side_media_processing_enabled', '__return_true' );
+} else {
+	echo "SKIP: E 需要 WordPress 7.1 以上（瀏覽器端處理）\n";
+}
+remove_filter( 'ys_webp_tools_convert_upload', $keep_by_name, 20 );
+
+/* ── F. wp_upload_bits()：不經過 wp_handle_upload ──── */
+ys_it_seen_reset();
+$f1 = wp_upload_bits( 'ys-it-f-bits.png', null, file_get_contents( $png ) );
+ys_it_track_file( $f1 );
+ys_it_ok( empty( $f1['error'] ) && str_ends_with( (string) $f1['file'], '.png' ), 'F wp_upload_bits：保持原檔（不轉）' );
+ys_it_eq( 0, count( $GLOBALS['ys_it']['seen'] ), 'F wp_upload_bits：不呼叫 filter' );
+
+exit( $GLOBALS['ys_it']['fail'] > 0 ? 1 : 0 );
