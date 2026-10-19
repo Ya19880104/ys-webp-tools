@@ -437,6 +437,51 @@ if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
 	Repo::set( K::WEBP_KEEP_ORIGINAL, false );
 	Repo::flush_cache();
 
+	// E6 同一張縮圖補傳兩次（瀏覽器重試），保留原始檔開（審查 CE2）
+	Repo::set( K::WEBP_KEEP_ORIGINAL, true );
+	Repo::flush_cache();
+	$e6    = ys_it_rest_raw( '/wp/v2/media', $jpg, 'ys-it-e6.jpg', [ 'generate_sub_sizes' => false ] );
+	$e6_id = (int) ( $e6->get_data()['id'] ?? 0 );
+	ys_it_track_attachment( $e6_id );
+	$e6_dir = dirname( (string) get_attached_file( $e6_id ) );
+	$t6     = $GLOBALS['ys_it']['tmp'] . '/t6.jpg';
+	$editor = wp_get_image_editor( $jpg );
+	$editor->resize( 150, 150, true );
+	$editor->save( $t6, 'image/jpeg' );
+	$e6a   = ys_it_rest_raw( '/wp/v2/media/' . $e6_id . '/sideload', $t6, 'ys-it-e6-150x150.jpg', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	$e6b   = ys_it_rest_raw( '/wp/v2/media/' . $e6_id . '/sideload', $t6, 'ys-it-e6-150x150.jpg', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	$e6_1  = (string) ( $e6a->get_data()['file'] ?? '' );
+	$e6_2  = (string) ( $e6b->get_data()['file'] ?? '' );
+	ys_it_ok( 200 === $e6a->get_status() && 200 === $e6b->get_status(), 'E6 兩次補傳都成功' );
+	ys_it_ok( '' !== $e6_1 && '' !== $e6_2 && $e6_1 !== $e6_2 && str_ends_with( $e6_2, '.webp' ), 'E6 第二次存成另一個 WebP 檔名，不覆寫第一次的' );
+	ys_it_ok( is_file( $e6_dir . '/ys-it-e6.jpg' ) && is_file( (string) get_attached_file( $e6_id ) ), 'E6 上傳原圖與主檔都還在' );
+	ys_it_ok( is_file( $e6_dir . '/' . $e6_1 ) && is_file( $e6_dir . '/' . $e6_2 ), 'E6 第二次補傳沒有刪掉第一次的 WebP' );
+	ys_it_ok( ! file_exists( $e6_dir . '/ys-it-e6-150x150.jpg' ), 'E6 兩次都沒留下原格式縮圖' );
+	$e6f = ys_it_finalize( $e6_id, [ $e6b->get_data() ] );
+	ys_it_eq( 200, $e6f->get_status(), 'E6 finalize 成功' );
+	ys_it_eq( $e6_2, wp_get_attachment_metadata( $e6_id )['sizes']['thumbnail']['file'] ?? null, 'E6 附件記第二次的縮圖，而且檔案在' );
+	ys_it_ok( is_file( $e6_dir . '/' . $e6_2 ), 'E6 附件引用的縮圖在硬碟上' );
+
+	// E7 補傳被核心拒絕（尺寸不符）：不留下任何檔；同一個行程之後的一般上傳照「保留原始檔」留原圖（審查 CE3）
+	$e7    = ys_it_rest_raw( '/wp/v2/media', $jpg, 'ys-it-e7.jpg', [ 'generate_sub_sizes' => false ] );
+	$e7_id = (int) ( $e7->get_data()['id'] ?? 0 );
+	ys_it_track_attachment( $e7_id );
+	$e7_dir = dirname( (string) get_attached_file( $e7_id ) );
+	$t7     = $GLOBALS['ys_it']['tmp'] . '/t7.jpg';
+	$editor = wp_get_image_editor( $jpg );
+	$editor->resize( 400, 400, true );
+	$editor->save( $t7, 'image/jpeg' );
+	$e7s = ys_it_rest_raw( '/wp/v2/media/' . $e7_id . '/sideload', $t7, 'ys-it-e7-400x400.jpg', [ 'image_size' => 'thumbnail', 'convert_format' => false ] );
+	ys_it_eq( 400, $e7s->get_status(), 'E7 尺寸不符的補傳被核心拒絕' );
+	ys_it_eq( 'rest_upload_dimension_mismatch', $e7s->get_data()['code'] ?? null, 'E7 拒絕原因是尺寸不符' );
+	ys_it_ok( ! file_exists( $e7_dir . '/ys-it-e7-400x400.jpg' ) && ! file_exists( $e7_dir . '/ys-it-e7-400x400.webp' ), 'E7 被拒的補傳不留下 .jpg 也不留下 .webp' );
+	ys_it_eq( [], ys_it_orphans( $e7_id, 'ys-it-e7', [ 'ys-it-e7.jpg' ] ), 'E7 附件資料夾沒有孤兒檔（除了刻意保留的上傳原圖）' );
+	$e7b = media_handle_sideload( ys_it_tmp_upload( $jpg, 'ys-it-e7-after.jpg' ), 0 );
+	ys_it_track_attachment( $e7b );
+	ys_it_ok( is_file( dirname( (string) get_attached_file( (int) $e7b ) ) . '/ys-it-e7-after.jpg' ), 'E7 之後一般上傳的原圖照「保留原始檔」留著（補傳記號已清）' );
+	Repo::set( K::WEBP_KEEP_ORIGINAL, false );
+	Repo::flush_cache();
+
 	remove_filter( 'wp_client_side_media_processing_enabled', '__return_true' );
 } else {
 	echo "SKIP: E 需要 WordPress 7.1 以上（瀏覽器端處理）\n";
