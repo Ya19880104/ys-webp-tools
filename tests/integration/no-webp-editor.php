@@ -281,4 +281,34 @@ if ( function_exists( 'wp_is_client_side_media_processing_enabled' ) ) {
 	echo "SKIP: 6 需要 WordPress 7.1 以上\n";
 }
 
+/* ── 7. 設定頁「目前狀態」照主機能不能輸出 WebP 顯示（審查 N5） ── */
+$status_class = 'YangSheep\\WebpTools\\Admin\\YSWebpToolsStatus';
+if ( ! class_exists( $status_class ) && defined( 'YS_WEBP_TOOLS_PLUGIN_DIR' ) && is_file( YS_WEBP_TOOLS_PLUGIN_DIR . 'src/Admin/YSWebpToolsStatus.php' ) ) {
+	require_once YS_WEBP_TOOLS_PLUGIN_DIR . 'src/Admin/YSWebpToolsStatus.php';
+}
+$has_probe = class_exists( $status_class ) && method_exists( $status_class, 'host_supports_webp' );
+ys_nw_settings();
+$webp_text = static function () use ( $status_class ): string {
+	foreach ( $status_class::items( K::all() ) as $item ) {
+		if ( 'webp' === $item['key'] ) {
+			return $item['text'];
+		}
+	}
+	return '';
+};
+add_filter( 'wp_image_editors', $no_webp_only );
+$probe_off = $has_probe ? $status_class::host_supports_webp() : null;
+$text_off  = $webp_text();
+remove_filter( 'wp_image_editors', $no_webp_only );
+add_filter( 'wp_image_editors', $no_webp_first );
+$probe_mixed = $has_probe ? $status_class::host_supports_webp() : null;
+remove_filter( 'wp_image_editors', $no_webp_first );
+$probe_on = $has_probe ? $status_class::host_supports_webp() : null;
+$text_on  = $webp_text();
+ys_nw_eq( false, $probe_off, '7 只有不支援 WebP 的編輯器：偵測為不支援' );
+ys_nw_eq( '未生效（主機的圖片處理元件不支援 WebP）', $text_off, '7 只有不支援 WebP 的編輯器：狀態寫未生效與原因' );
+ys_nw_eq( true, $probe_mixed, '7 第一個不支援、第二個支援：偵測為支援（和轉檔挑編輯器一致）' );
+ys_nw_eq( true, $probe_on, '7 一般主機（GD 支援 WebP）：偵測為支援' );
+ys_nw_eq( '已開啟（品質 82）', $text_on, '7 一般主機：狀態照常已開啟' );
+
 exit( $GLOBALS['ys_nw']['fail'] > 0 ? 1 : 0 );

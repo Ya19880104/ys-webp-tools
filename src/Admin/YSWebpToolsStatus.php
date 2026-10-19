@@ -30,27 +30,47 @@ final class YSWebpToolsStatus {
     /**
      * 依設定算出各功能的狀態列
      *
-     * @param array<string, mixed> $settings YSSettingKeys::all() 的結果（缺的鍵用預設值）
+     * @since 1.2.4 第二個參數：主機能不能輸出 WebP（null＝自動偵測）。
+     *
+     * @param array<string, mixed> $settings       YSSettingKeys::all() 的結果（缺的鍵用預設值）
+     * @param bool|null            $webp_supported 主機能不能輸出 WebP；null 時用 host_supports_webp() 偵測
      * @return list<array{key:string, label:string, state:string, text:string, tab:string, link:string}>
      */
-    public static function items( array $settings ): array {
+    public static function items( array $settings, ?bool $webp_supported = null ): array {
         $settings = array_merge( YSSettingKeys::defaults(), $settings );
         $master   = YSSettingKeys::to_bool( $settings[ YSSettingKeys::MASTER_ENABLED ] );
 
+        if ( null === $webp_supported ) {
+            $webp_supported = self::host_supports_webp();
+        }
+
         return [
-            self::webp_item( $settings, $master ),
+            self::webp_item( $settings, $master, $webp_supported ),
             self::resize_item( $settings, $master ),
         ];
     }
 
     /**
+     * 主機能不能輸出 WebP（GD 或 Imagick 有一個能就算；轉檔時核心會挑能輸出的那個）
+     *
+     * @since 1.2.4
+     */
+    public static function host_supports_webp(): bool {
+        if ( ! function_exists( 'wp_image_editor_supports' ) ) {
+            return true;
+        }
+        return (bool) wp_image_editor_supports( [ 'mime_type' => 'image/webp' ] );
+    }
+
+    /**
      * 輸出狀態區塊 HTML（各欄位已跳脫）
      *
-     * @param array<string, mixed> $settings YSSettingKeys::all() 的結果
+     * @param array<string, mixed> $settings       YSSettingKeys::all() 的結果
+     * @param bool|null            $webp_supported 主機能不能輸出 WebP；null＝自動偵測
      */
-    public static function render( array $settings ): string {
+    public static function render( array $settings, ?bool $webp_supported = null ): string {
         $rows = '';
-        foreach ( self::items( $settings ) as $item ) {
+        foreach ( self::items( $settings, $webp_supported ) as $item ) {
             $rows .= sprintf(
                 '<li class="ys-webp-status-item is-%1$s" data-ys-webp-status="%2$s">'
                 . '<span class="ys-webp-status-dot" aria-hidden="true"></span>'
@@ -76,11 +96,12 @@ final class YSWebpToolsStatus {
     /**
      * 上傳時轉 WebP
      *
-     * @param array<string, mixed> $settings 設定（已補預設值）
-     * @param bool                 $master   總開關
+     * @param array<string, mixed> $settings  設定（已補預設值）
+     * @param bool                 $master    總開關
+     * @param bool                 $supported 主機能不能輸出 WebP
      * @return array{key:string, label:string, state:string, text:string, tab:string, link:string}
      */
-    private static function webp_item( array $settings, bool $master ): array {
+    private static function webp_item( array $settings, bool $master, bool $supported ): array {
         $enabled = YSSettingKeys::to_bool( $settings[ YSSettingKeys::WEBP_ENABLED ] );
         $quality = max( 1, min( 100, (int) $settings[ YSSettingKeys::WEBP_QUALITY ] ) );
         $formats = array_intersect(
@@ -97,6 +118,10 @@ final class YSWebpToolsStatus {
         } elseif ( empty( $formats ) ) {
             $state = self::STATE_IDLE;
             $text  = __( '已開啟，但沒有勾選要轉換的格式', 'ys-webp-tools' );
+        } elseif ( ! $supported ) {
+            // 1.2.4：主機不能輸出 WebP 時，上傳照常、原圖保留，不會轉
+            $state = self::STATE_IDLE;
+            $text  = __( '未生效（主機的圖片處理元件不支援 WebP）', 'ys-webp-tools' );
         } else {
             $state = self::STATE_ON;
             /* translators: %d: WebP 品質 1–100 */

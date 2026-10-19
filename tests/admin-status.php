@@ -98,4 +98,49 @@ ys_t_ok( str_contains( $html, 'data-ys-webp-goto="webp"' ) && str_contains( $htm
 ys_t_ok( str_contains( $html, '前往 WebP 轉換 →' ) && str_contains( $html, '前往自動縮圖 →' ), '連結文字' );
 ys_t_ok( ! str_contains( $html, '預設為關閉' ) && ! str_contains( $html, '安全提醒' ), '不再出現寫死的「預設為關閉」' );
 
+// 10) 主機的圖片處理元件不能輸出 WebP（1.2.4，審查 N5）：WebP 那一列標「未生效」並寫出原因
+$no_webp = '未生效（主機的圖片處理元件不支援 WebP）';
+$on_set  = array_merge( K::defaults(), [ K::WEBP_ENABLED => true ] );
+$by_key  = static function ( array $settings, ?bool $supported ): array {
+	$out = [];
+	foreach ( Status::items( $settings, $supported ) as $item ) {
+		$out[ $item['key'] ] = $item;
+	}
+	return $out;
+};
+$s = $by_key( $on_set, false );
+ys_t_eq( $no_webp, $s['webp']['text'], '不支援 WebP：轉 WebP 開著也標未生效並寫出原因' );
+ys_t_eq( Status::STATE_IDLE, $s['webp']['state'], '不支援 WebP：狀態 idle' );
+ys_t_eq( '未開啟', $s['resize']['text'], '不支援 WebP：自動縮小那一列不受影響' );
+$s = $by_key( $on_set, true );
+ys_t_eq( '已開啟（品質 82）', $s['webp']['text'], '支援 WebP：照常顯示已開啟' );
+$s = $by_key( K::defaults(), false );
+ys_t_eq( '未開啟', $s['webp']['text'], '不支援 WebP、功能也沒開：仍是未開啟' );
+$s = $by_key( array_merge( $on_set, [ K::MASTER_ENABLED => false ] ), false );
+ys_t_eq( '未生效（總開關已關閉）', $s['webp']['text'], '總開關關閉優先於主機不支援' );
+$s = $by_key( array_merge( $on_set, [ K::WEBP_FORMATS => [] ] ), false );
+ys_t_eq( '已開啟，但沒有勾選要轉換的格式', $s['webp']['text'], '沒勾格式優先於主機不支援' );
+$html = Status::render( $on_set, false );
+ys_t_ok( str_contains( $html, '上傳時轉 WebP：</span>' . $no_webp ) && str_contains( $html, 'is-idle" data-ys-webp-status="webp"' ), '輸出的 HTML 帶未生效原因與 is-idle' );
+
+// 沒有指定時自動偵測：照 wp_image_editor_supports( mime_type＝image/webp )
+$GLOBALS['ys_test_webp_supported'] = false;
+$s = ys_status_by_key( $on_set );
+ys_t_eq( $no_webp, $s['webp']['text'], '自動偵測：主機不支援時標未生效' );
+ys_t_eq( [ 'mime_type' => 'image/webp' ], $GLOBALS['ys_test_webp_supports_args'] ?? null, '自動偵測用 wp_image_editor_supports( mime_type＝image/webp )' );
+$GLOBALS['ys_test_webp_supported'] = true;
+$s = ys_status_by_key( $on_set );
+ys_t_eq( '已開啟（品質 82）', $s['webp']['text'], '自動偵測：主機支援時照常' );
+ys_t_eq( true, method_exists( Status::class, 'host_supports_webp' ) ? Status::host_supports_webp() : null, 'host_supports_webp() 回傳偵測結果' );
+
 ys_t_done();
+
+/**
+ * 替身：主機能不能輸出 WebP（預設可以，讓前面各段照舊）
+ *
+ * @param array<string, string> $args 參數
+ */
+function wp_image_editor_supports( $args = [] ) {
+	$GLOBALS['ys_test_webp_supports_args'] = $args;
+	return $GLOBALS['ys_test_webp_supported'] ?? true;
+}
