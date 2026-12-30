@@ -14,6 +14,8 @@
 namespace YangSheep\WebpTools\Modules;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
+use YangSheep\WebpTools\Support\YSJpegOrientation;
+use YangSheep\WebpTools\Support\YSUploadsFile;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -68,6 +70,12 @@ class YSImageResizer {
         $width  = (int) $dims[0];
         $height = (int) $dims[1];
 
+        $orientation = IMAGETYPE_JPEG === $dims[2] ? YSJpegOrientation::read( $file ) : 1;
+        // 方向 5～8 會互換寬高。先用對調的上限縮小，再轉正，以降低旋轉時的記憶體用量。
+        if ( $orientation >= 5 ) {
+            [ $max_w, $max_h ] = [ $max_h, $max_w ];
+        }
+
         // 未超過上限 → 不處理
         $exceeds_w = ( $max_w > 0 && $width > $max_w );
         $exceeds_h = ( $max_h > 0 && $height > $max_h );
@@ -93,13 +101,43 @@ class YSImageResizer {
             return $upload;
         }
 
-        // 覆寫原檔（格式不變）
-        $saved = $editor->save( $file );
-        if ( is_wp_error( $saved ) ) {
-            return $upload;
+        if ( $orientation === 1 ) {
+            $editor->save( $file );
+        } elseif ( YSJpegOrientation::apply( $editor, $file, $orientation ) ) {
+            $this->replace_with_upright_jpeg( $editor, $file );
         }
 
         return $upload;
+    }
+
+    /** 先存出完整的 JPEG，再以同目錄的暫存檔取代來源。 */
+    private function replace_with_upright_jpeg( \WP_Image_Editor $editor, string $file ): void {
+        $jpeg = dirname( $file ) . '/ys-webp-resize-' . wp_generate_uuid4() . '.jpg';
+        $handle = @fopen( $jpeg, 'x' );
+        if ( false === $handle ) {
+            return;
+        }
+        fclose( $handle );
+
+        $keep_jpeg = static function ( $formats, $path ) use ( $jpeg ) {
+            if ( $path === $jpeg ) {
+                unset( $formats['image/jpeg'] );
+            }
+            return $formats;
+        };
+        add_filter( 'image_editor_output_format', $keep_jpeg, PHP_INT_MAX, 2 );
+        try {
+            $saved = $editor->save( $jpeg, 'image/jpeg' );
+            if ( ! is_wp_error( $saved ) && 'image/jpeg' === ( $saved['mime-type'] ?? '' )
+                && wp_normalize_path( $saved['path'] ?? '' ) === wp_normalize_path( $jpeg )
+                && "\xFF\xD9" === @file_get_contents( $jpeg, false, null, -2 )
+                && @rename( $jpeg, $file ) ) {
+                clearstatcache( true, $file );
+            }
+        } finally {
+            remove_filter( 'image_editor_output_format', $keep_jpeg, PHP_INT_MAX );
+            YSUploadsFile::delete( $jpeg );
+        }
     }
 
     /**

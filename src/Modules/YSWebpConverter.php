@@ -23,6 +23,7 @@
 namespace YangSheep\WebpTools\Modules;
 
 use YangSheep\WebpTools\Settings\YSSettingKeys;
+use YangSheep\WebpTools\Support\YSJpegOrientation;
 use YangSheep\WebpTools\Support\YSUploadsFile;
 use YangSheep\WebpTools\Support\YSWebpOutput;
 
@@ -250,9 +251,10 @@ class YSWebpConverter {
 
         // 記憶體保護（防大圖 OOM）
         $dims = @getimagesize( $source );
+        $orientation = IMAGETYPE_JPEG === ( $dims[2] ?? null ) ? YSJpegOrientation::read( $source ) : 1;
         if ( is_array( $dims ) ) {
             $pixels       = (int) $dims[0] * (int) $dims[1];
-            $needed_bytes = $pixels * 4 * 2; // 解碼緩衝 + 工作副本
+            $needed_bytes = $pixels * ( $orientation >= 5 ? 9 : 8 ); // 解碼緩衝、工作副本與旋轉預留
             $memory_limit = wp_convert_hr_to_bytes( ini_get( 'memory_limit' ) );
             $memory_usage = memory_get_usage( true );
             if ( $memory_limit > 0 && ( $memory_usage + $needed_bytes ) > $memory_limit ) {
@@ -278,7 +280,7 @@ class YSWebpConverter {
         add_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
         add_filter( 'wp_editor_set_quality', $webp_quality, PHP_INT_MAX, 2 );
         try {
-            return $this->save_as_webp( $source, $webp_path, $quality );
+            return $this->save_as_webp( $source, $webp_path, $quality, $orientation );
         } finally {
             remove_filter( 'image_editor_output_format', $keep_webp, PHP_INT_MAX );
             remove_filter( 'wp_editor_set_quality', $webp_quality, PHP_INT_MAX );
@@ -295,13 +297,18 @@ class YSWebpConverter {
      * @param string $source    來源檔路徑
      * @param string $webp_path 要存出的 WebP 路徑（存檔前確認不存在）
      * @param int    $quality   WebP 品質 1–100（設定值）
+     * @param int    $orientation JPEG 的 EXIF 方向，1 表示毋須調整
      * @return string|false 存好的 WebP 路徑；不轉或失敗回 false（任何既有的檔都不動）
      */
-    private function save_as_webp( string $source, string $webp_path, int $quality ) {
+    private function save_as_webp( string $source, string $webp_path, int $quality, int $orientation ) {
         // 要求能輸出 WebP：核心會優先挑兩種格式都支援的編輯器（例如 Imagick 不支援、GD 支援時改用 GD）
         $editor = wp_get_image_editor( $source, [ 'output_mime_type' => 'image/webp' ] );
         if ( is_wp_error( $editor ) || ! $editor->supports_mime_type( 'image/webp' ) ) {
             return false; // 主機不能輸出 WebP：不轉、不刪，原檔原樣保留
+        }
+
+        if ( $orientation > 1 && ! YSJpegOrientation::apply( $editor, $source, $orientation ) ) {
+            return false; // 轉正失敗時保留 JPEG 及原有的 EXIF 方向
         }
 
         // 目的檔在這之前就存在（例如剛好被別的請求建立）：不覆寫，也不能當成自己的檔清掉
